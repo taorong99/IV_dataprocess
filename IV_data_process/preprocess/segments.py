@@ -1,17 +1,25 @@
 import numpy as np
 
 def IVdata_split_4_segments_func(I_data: np.ndarray, V_data: np.ndarray) -> list[dict, dict, dict, dict]:
-    """
-        将数组 I_data和V_data 分成四段: 上升段、下降到零段、下降段、上升到零段. 对应IV曲线的四个区间. 四段区间的首尾取值是有重复的, 例如上升段最后一个点和下降到零段的第一个点是重复的.
-        该函数可以识别I从0扫到最大再到最小, 也可以I从0先扫到最小再最大. 即正反的IV曲线. 但最小到最大间必须是连续的.
+    """把原始的连续IV曲线数据划分为四段(上升段, 下降到零段, 下降段, 上升到零段).
 
-        Parameters:
-            I_data(np.ndarray): 电流数据.
-            V_data(np.ndarray): 电压数据.
-        
-        Returns:
-            segms(list[dict, dict, dict, dict]): 四段IV曲线的字典. 字典的key是'I'和'V', value是对应的电流和电压数据.
-        """
+    此方法主要用于分离正向扫描区间(I>0)和反向扫描区间(I<0)对应的电压-电流曲线段落.
+    对于完整周期的 IV 曲线测试(无论是从 0 -> + -> - 再回 -> 0, 还是先反向扫描), 该分段逻辑通过识别电流序列中的极大值(max_index)和极小值(min_index)将数据拆成四段.
+    分段时区间的首尾连接点有一个重叠(即上一段终点等于下一段起点). 例如上升段最后一个点和下降到零段的第一个点是重复的.
+    该函数可以识别I从0扫到最大再到最小, 也可以I从0先扫到最小再最大, 即正反的IV曲线. 但最小到最大间必须是连续的.
+
+    Args:
+        I_data (np.ndarray): 一维的实验被测连续电流数据数组.
+        V_data (np.ndarray): 一维的实验被测连续电压数据数组.
+
+    Returns:
+        list[dict, dict, dict, dict]: list of dict, 包含4个分段的列表.分别对应:
+            - 列表[0]: 正向上升段 (incres_seg)
+            - 列表[1]: 下降至零前的正向回落段 (decres_to_zero_seg)
+            - 列表[2]: 反向下探段 (decres_seg)
+            - 列表[3]: 上升至零前的反向回升段 (incres_to_zero_seg)
+            字典里必须含有两个 numpy.ndarray 数据组成的键: 'I' 和 'V'.
+    """
     I, V = I_data, V_data
     incres_seg, decres_to_zero_seg, decres_seg, incres_to_zero_seg = {}, {}, {}, {} # 四段IV曲线的字典
     

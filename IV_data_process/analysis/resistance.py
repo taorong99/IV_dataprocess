@@ -5,12 +5,31 @@ def fit_R_func(curve_type: str, I: np.ndarray, V: np.ndarray, V_g: float,
                Ic_listp: list = None, Ic_listm: list = None, 
                Ic_fitp: float = 0.0, Ic_fitm: float = 0.0, 
                num_JJ: int = 1) -> tuple[float, float, float, float]:
-    """
-    对IV曲线进行R拟合, 得到Rp和Rm. 对于'R'类型的IV曲线, Rp和Rm相等, 都是根据全局数据拟合的, 并不是正方向分段. 对于'JJu', 筛选V>1.1*Vg的后半段数据进行拟合. 对于'JJo', 筛选I>Ic的后半段数据进行拟合. 对于'JJs', 筛选I>Ic_max的后半段数据进行拟合.
+    """对已分类的 IV 曲线执行等效电阻线性拟合.
+    - 对于 'R' 类型: 基于曲线两端数据, 使用整体相关进行大范围回归.
+    - 对于 'JJu': 提取绝对电压大于 1.1 * Vg 的后端区域, 避免能隙非线性区域影响.
+    - 对于 'JJo': 基于预提取的Ic_fit, 截取I>Ic后半段数据.
+    - 对于 'JJs': 按照最大Ic后半段数据进行拟合.
+    - 对于 'JJa': 基于大于 `1.1 * num_JJ * V_g`的后半段数据进行拟合.
+    所有情况均依靠 scipy.stats.linregress 来分离双象限和其与横轴/纵轴截距.
+
+    Args:
+        curve_type (str): 预先判别分拣出的被分析曲线类别标签 ('R', 'JJu', 'JJo', 'JJa', 'JJs').
+        I (np.ndarray): 用于计算拟合的电流数据.
+        V (np.ndarray): 同源电压数据.
+        V_g (float): 能隙电压.
+        Ic_listp (list, optional): JJs的正向临界电流. Defaults to None.
+        Ic_listm (list, optional): JJs的负向临界电流. Defaults to None.
+        Ic_fitp (float, optional): 正向临界电流. Defaults to 0.0.
+        Ic_fitm (float, optional): 负向临界电流. Defaults to 0.0.
+        num_JJ (int, optional): JJa 型特有的结的数量. Defaults to 1.
 
     Returns:
-        (R_fitp, R_fitm, Vintcp_p, Vintcp_m): Rp, Rm, Vp, Vm.
-
+        tuple[float, float, float, float]: 包括斜率(电阻)和偏移点的四元组（无效或异常拟合时默认回正为零值）:
+            - R_fitp (float): 正向象限扫描的高阶回归等效电阻.
+            - R_fitm (float): 负向象限扫描的高阶回归等效电阻.
+            - Vintcp_p (float): 正向等效直线对向电压轴的推演截距.
+            - Vintcp_m (float): 负向直线向电压轴的截距推演计算.
     """
     if Ic_listp is None: Ic_listp = []
     if Ic_listm is None: Ic_listm = []
@@ -85,16 +104,24 @@ def fit_R_func(curve_type: str, I: np.ndarray, V: np.ndarray, V_g: float,
 
 
 def get_Rsg_func(curve_type: str, segms: list, V_sg: float) -> tuple[float, float, float, float, float, float]:
-    """
-    根据JJu类型曲线的回滞段, 得到subgap电阻的Rsg_p和Rsg_m.
+    """根据JJu类型曲线的回滞段, 得到subgap电阻的Rsg_p和Rsg_m.
     Rsg_p和Rsg_m是在V=±V_sg处的电阻值.
     如果V_sg正好在数据中, 则直接取该点的I值计算Rsg = V_sg/I.
     如果V_sg不在数据中, 则取V_sg左右两个点, 并作线性插值得到I_sg. 计算Rsg = V_sg/I_sg.
 
+    Args:
+        curve_type (str): 曲线类型. 仅在此等于 'JJu' 且包含回滞阶段时有效.
+        segms (list[dict]): 数据四段切割的词典.
+        V_sg (float): 计算Rsg所需的电压位置.
+
     Returns:
-        tuple (float, float, float, float, float, float):
-        Rsg_p, V1_p, V2_p, Rsg_m, V1_m, V2_m.
-        分别是正负向的subgap电阻和选取电压点的值.
+        tuple[float, float, float, float, float, float]: 提取的正逆向分析电阻六元组数据: 
+            - [0]: Rsg_p (float), 正向Rsg.
+            - [1]: V1_p (float), 搜寻 `V_sg` 的前一近似数据电压坐标.
+            - [2]: V2_p (float), 后继点电压坐标.
+            - [3]: Rsg_m (float), 负向Rsg.
+            - [4]: V1_m (float), 负向起始电压坐标.
+            - [5]: V2_m (float), 负向后继点电压坐标.
     """
     if curve_type != 'JJu' or not segms:
         return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)

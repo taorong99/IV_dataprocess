@@ -3,20 +3,26 @@ from scipy.optimize import minimize
 from .vg import get_Vg_func
 
 def get_Ic_spread_func(curve_type: str, segms: list, V_g: float, sigma: float=0.02, print_info: bool=False) -> tuple[np.ndarray, list, float, int]:
-    """
-    根据JJa的数据, 计算Ic的分布.
-    会选取V的差分大于self.V_g/3的区间, 并根据这个区间的V_diff进行优化, 得到最优的Vg_optimal.
-    优化的原理是改变Vg, 计算V_diff中每个数与Vg的整数倍的误差, 使得误差最小. 
-    误差最小的Vg即为优化后的Vg_optimal. 
-    再根据Vg_optimal, 计算每个Ic对应的结数量.
-    如果curve_type不是JJa, 则返回([], [], self.V_g).
+    """计算结阵 (JJa) 中各串联约瑟夫森结的Ic分布.
+
+    此分析专门针对结阵 (JJa) 取第一段正向扫描数据, 寻找差分电压发生跳跃, 且单次增加跳跃大于Vg/3的区间, 提取此范围作为 V_diff, 并引入最优化算法拟合各个梯度跳带间距 (Vg的整数倍). 
+    优化的原理是改变Vg的值, 使得V_diff中每个数与Vg的整数倍的误差最小, 从而得到一个更精确的单步能带特征电压 Vg_optimal.
+    最后根据优化后的Vg_optimal, 将每个跳跃的电压差值除以Vg_optimal并四舍五入, 得到每个跳跃对应的结数量, 进而得到整个阵列中结的总数量分布.
+    如果curve_type不是'JJa', 则返回([],[],V_g, 1or0)
 
     Args:
-        sigma(float): 优化Vg时的搜索范围, 默认为0.1. 即Vg的取值范围为self.V_g*(1-sigma)到self.V_g*(1+sigma).
-        print_info(bool): 是否打印程序运行信息, 默认为False.
+        curve_type (str): 结类型（目标函数由于具有针对性仅处理 'JJa' 数据, 其余则跳出）.
+        segms (list[dict]): 数据分类四个分段的截取数据组.
+        V_g (float): 单个结的能隙电压.
+        sigma (float, optional): 拟合推断过程允许的最优搜索区间振幅率. 即优化算法种Vg可以取值的范围是V_g * (1 - sigma)到V_g * (1 + sigma). Defaults to 0.02 (2%).
+        print_info (bool, optional): 是否打印程序运行信息. Defaults to False.
 
     Returns:
-        tuple(np.ndarray, list, float): 分别对应Ic_array, counts, Vg_optimal. 即Ic的可能取值, 每个Ic对应的结数量, 优化后的Vg取值.
+        tuple[np.ndarray, list, float, int]: 包含分布细节信息的多元组：
+            - Ic_array (np.ndarray): Ic的可能取值数组, 对应于每个跳跃点的电流值.
+            - counts (list): Ic_array中每个电流值对应的结数量列表.
+            - Vg_optimal (float): 优化后的Vg.
+            - num_JJ (int): 结总数量.
     """   
     if curve_type != 'JJa':
         num_JJ = 0 if curve_type == 'R' else 1
@@ -77,7 +83,7 @@ def get_Ic_spread_func(curve_type: str, segms: list, V_g: float, sigma: float=0.
     
     if print_info:
         print(f'优化后的V_g为: {Vg_optimal * 1000.0:.3f}mV, 搜索范围为：{V_g * (1 - sigma) * 1000.0:.4f}-{V_g * (1 + sigma) * 1000.0:.4f}mV')
-        print(f'Ic 为{np.array(Ic_array) * 1000.0}mA的结的数目分别{counts}, 共{num_JJ}个结。')
+        print(f'Ic 为{np.array(Ic_array) * 1000.0}mA的结的数目分别{counts}, 共{num_JJ}个结.')
         print(f'电压差{np.diff(V[minarg:maxarg + 1]) * 1000.0}mV')
         
     return Ic_array, counts.tolist(), float(Vg_optimal), num_JJ

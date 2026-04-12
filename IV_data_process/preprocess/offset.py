@@ -2,10 +2,22 @@ import numpy as np
 from scipy.stats import zscore
 
 def remove_V_offset_func(I_data: np.ndarray, V_data: np.ndarray, V_offset_threshold: float = 0.2e-4):
-    """
-    获取V_offset值, 并将V_data减去offset. V_offset值是指电压数据中的偏移值, 用于修正电压数据.
-    该方法根据I_data数组中绝对值小于10uA的数据进行计算V_offset. 
-    计算过程中两次使用zscore去除离群点.
+    """计算并去除电压数据中的偏移量(V_offset).
+
+    该方法通过提取绝对值小于 10uA 的电流对应电压数据来计算 V_offset.
+    在计算过程中, 使用 z-score 算法进行两次连续的离群点筛选, 以确保过滤掉异常跳动点.
+    如果最终算得的绝对偏移值小于给定的阈值, 则认为无明显偏移, 设为 0.0.
+
+    Args:
+        I_data(np.ndarray): 输入的电流数据数组(通常单位为 A).
+        V_data(np.ndarray): 输入的电压数据数组, 与 I_data 一一对应.
+        V_offset_threshold(float, optional): 偏移电压阈值. 当计算得出的 V_offset 绝对值小于该阈值时, 视为无效偏移并归零. Defaults to 0.2e-4.
+
+    Returns:
+        tuple: 包含三个元素的元组:
+            - V_data_new(np.ndarray): 减去 offset 后的新电压数据.
+            - V_offset(float): 最终确定并扣除的偏移电压值.
+            - V_noise(float): 用于评估偏置区间噪声的值(计算公式为 3 倍标准差).
     """
     I_abs = np.abs(I_data)
 
@@ -27,7 +39,7 @@ def remove_V_offset_func(I_data: np.ndarray, V_data: np.ndarray, V_offset_thresh
 
     V_noise = float(np.std(V_offset_calarray) * 3)
     
-    # 纯净的返回值：新V_data, offset, noise
+    # 纯净的返回值: 新V_data, offset, noise
     V_data_new = V_data - V_offset
     return V_data_new, float(V_offset), V_noise
 
