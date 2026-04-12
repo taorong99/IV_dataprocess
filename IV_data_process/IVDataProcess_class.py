@@ -22,6 +22,8 @@ from IV_data_process.analysis.classify import classify_curve, classify_JJo_JJs
 from IV_data_process.analysis.vg import get_Vg_func
 from IV_data_process.analysis.ic import get_Ic_func, get_Ic_list_func
 from IV_data_process.analysis.resistance import fit_R_func, get_Rsg_func
+from IV_data_process.plotting.iv_plotter import plot_IV_func
+from IV_data_process.plotting.spread_plotter import plot_Ic_spread_func, plot_Ic_spread_JJs_func
 plt.rcParams['font.sans-serif'] = ['SimHei']
 plt.rcParams['axes.unicode_minus'] = False
 
@@ -387,91 +389,17 @@ class IVDataProcess:
         Parameters:
             linestyle(str): 画图的线型, 默认为None, 即JJo和R是数据点, JJu是实线.
             save_fig(bool): 是否保存图片, 默认为False.
-        """
-
-        Ic_1, Ic_2, R_fitp, R_fitm, Vintcp_p, Vintcp_m = self.fit_result
-        I, V = self.I_data, self.V_data
-        curve_type = self.curve_type
-        V_g = self.V_g
-        number_suffix = self.number_suffix
-
-        #hline用来在图上画临界电流的水平线, 只画两段线, 而不是4段, 以免来回切换时虚线重合显示成了实线
-        hline_p, hline_m = np.array((Ic_1, Ic_1)), np.array((Ic_2, Ic_2))
-        V_hline_p, V_hline_m = np.array((V.max(), V[V>=0.0].min())), np.array((V.min(), V[V<=0.0].max()))
-
-        #-----------------画图用数组-----------------#
-        #data unit convert for plot
-        I_plot_suffix, I_plot_multiplier = number_suffix(I.max())
-        V_plot_suffix, V_plot_multiplier = number_suffix(V.max()*10)# *10是为了避免intercept数值太大, 出现几百uV, 不方便x显示
-        intercp_suffix, intercp_multiplier = number_suffix(Vintcp_p*10) # *10是为了避免intercept数值太大, 出现几百, 不方便画图
-        I_plot = I / I_plot_multiplier
-        V_plot = V / V_plot_multiplier
-        V_hlinep_plot = V_hline_p / V_plot_multiplier
-        hlinep_plot = hline_p / I_plot_multiplier
-        V_hlinem_plot = V_hline_m / V_plot_multiplier
-        hlinem_plot = hline_m / I_plot_multiplier
-        Ic1_plot = Ic_1 / I_plot_multiplier
-        Ic2_plot = Ic_2 / I_plot_multiplier
-        V_pfit = R_fitp * I + Vintcp_p
-        V_mfit = R_fitm * I + Vintcp_m
-        V_pfit_plot = V_pfit / V_plot_multiplier
-        V_mfit_plot = V_mfit / V_plot_multiplier
-        intercp_plot = Vintcp_p / intercp_multiplier
-        intercm_plot = Vintcp_m / intercp_multiplier
-        #\----------------\画图用数组\----------------\#
-
-        #-----------------画图-----------------#
-        plt.figure()
-        #Ic拟合结果示意线
-        if curve_type != 'R':
-            plt.plot(V_hlinep_plot*0.9, hlinep_plot, label=f'Ic={Ic1_plot:.4g} '+ I_plot_suffix + f'A, -Ic={Ic2_plot:.4g} '+ I_plot_suffix + 'A', linestyle='--', color='gray')
-            plt.plot(V_hlinem_plot*0.9, hlinem_plot, linestyle='--', color='gray')
+        """        
+        Rsg_p = getattr(self, 'Rsg_p', None)
+        Rsg_m = getattr(self, 'Rsg_m', None)
+        Vg_optimal = getattr(self, 'Vg_optimal', None)
+        num_JJ = getattr(self, 'num_JJ', None)
         
-        # RN拟合线
-        if curve_type == 'R':
-            plt.plot(V_pfit_plot*1.1, I_plot*1.1, label=f'R={R_fitp:.5g} Ohm, V_intercept={intercp_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
-        else: 
-            plt.plot(V_pfit_plot, I_plot, label=f'R_+={R_fitp:.4g} Ohm, V_intercept={intercp_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
-            plt.plot(V_mfit_plot, I_plot, label=f'R_-={R_fitm:.4g} Ohm, V_intercept={intercm_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
-
-        # V_g和Rsg示意线
-        if curve_type == 'JJu':
-            Vg_plot = [V_g/V_plot_multiplier, -V_g/V_plot_multiplier]
-            if self.V_data.max() < V_g*0.75:
-                Vg_plot.pop(0)
-            if self.V_data.min() > -V_g*0.75:
-                Vg_plot.pop(-1)
-            plt.vlines((Vg_plot), I_plot.min(), I_plot.max(), linestyles='dashed', color='gray')
-            try:
-                plt.plot(V[I>0]/V_plot_multiplier, V[I>0]/self.Rsg_p/I_plot_multiplier, label=f'Rsg_p={self.Rsg_p:.1f} Ohm, Rsg_m={self.Rsg_m:.1f} Ohm', linestyle=':', color='black')
-                plt.plot(V[I<0]/V_plot_multiplier, V[I<0]/self.Rsg_m/I_plot_multiplier, linestyle=':', color='black')
-            except:
-                print('Rsg plot error')
-        elif curve_type == 'JJa':
-            plt.vlines((self.Vg_optimal*self.num_JJ/V_plot_multiplier, -self.Vg_optimal*self.num_JJ/V_plot_multiplier), I_plot.min(), I_plot.max(), linestyles='dashed', color='gray')
-
-
-        # 数据点,最后画以覆盖前面的辅助线
-        if curve_type in ['R', 'JJo', 'JJs']:
-            if linestyle is None:
-                linestyle = 'o'
-            plt.plot(V_plot, I_plot, linestyle, label='data', markersize=2)
-        else:
-            if linestyle is None:
-                linestyle = '-'
-            plt.plot(V_plot, I_plot, linestyle, label='data', markersize=2)
-            plt.vlines(V_g, I.min(), I.max(), linestyles='dashed', color='gray')
-
-        plt.xlabel('V(' + V_plot_suffix + 'V)')
-        plt.ylabel('I(' + I_plot_suffix + 'A)')
-        plt.title(self.filename)
-        plt.legend()
-        plt.grid()
-        if save_fig:
-            figname = os.path.splitext(self.filename)[0] + '_fit.png'
-            plt.savefig(self.file_path.replace(self.filename, figname))
-        plt.show()
-        #\----------------\画图\----------------\#
+        plot_IV_func(
+            self.I_data, self.V_data, self.fit_result, self.curve_type, self.V_g,
+            self.filename, self.file_path, Rsg_p, Rsg_m, Vg_optimal, num_JJ,
+            linestyle, save_fig
+        )
         return None
     
     def plot_Ic_spread(self, save_fig: bool=False):
@@ -483,110 +411,22 @@ class IVDataProcess:
         
         if not hasattr(self, 'Vg_optimal'):
             self.get_Ic_spread()
-        Ic_array, counts, Vg_optimal = self.Ic_array, self.JJ_counts, self.Vg_optimal
 
-        bin_width = np.diff(Ic_array).mean()  # 平均宽度
-        bins = np.append(Ic_array - bin_width / 2, Ic_array[-1] + bin_width / 2)  # 左右扩展
-
-        plt.figure(figsize=(8, 5))
-        plt.hist(Ic_array, bins=bins, weights=counts, edgecolor='black', alpha=0.7)
-
-        # 改变x轴的刻度
-        Ic_suffix, Ic_multiplier = self.number_suffix(Ic_array.max())
-        #Ic_array = Ic_array / Ic_multiplier
-        plt.xticks(Ic_array, [f'{Ic/Ic_multiplier:.5g}' for Ic in Ic_array])
-        plt.xlim(Ic_array[0] - bin_width, Ic_array[-1] + bin_width)
-
-        # 添加标题和轴标签
-        plt.title(self.filename+f' 预估V_g={Vg_optimal*1e3:.3f}mV', fontsize=14)
-        plt.xlabel("Ic(" + Ic_suffix + "A)", fontsize=12)
-        plt.ylabel(f"结的数目(共{self.num_JJ}个)", fontsize=12)
-        if len(Ic_array) > 15:
-            plt.xticks(rotation=45)
-
-        # 显示网格
-        plt.grid(axis='y', linestyle='--', alpha=0.7)
-
-        if save_fig:
-            figname = os.path.splitext(self.filename)[0] + '_Ic_spread.png'
-            plt.savefig(self.file_path.replace(self.filename, figname))
-
-        plt.show()
+        plot_Ic_spread_func(
+            self.Ic_array, self.JJ_counts, self.Vg_optimal, self.num_JJ,
+            self.filename, self.file_path, save_fig
+        )
 
     def plot_Ic_spread_JJs(self, save_fig: bool=False):
         if self.curve_type != 'JJs':
             return None
         if not hasattr(self, 'Ic_listp') or not hasattr(self, 'Ic_listm'):
             self.get_Ic()
-        I, V = self.I_data, self.V_data
-        Ic_listp, Ic_listm = self.Ic_listp, self.Ic_listm
-
-        #data unit convert for plot
-        I_plot_suffix, I_plot_multiplier = self.number_suffix(I.max())
-        V_plot_suffix, V_plot_multiplier = self.number_suffix(V.max()*10)
-        I_plot = I / I_plot_multiplier
-        V_plot = V / V_plot_multiplier
-
-        colors = plt.cm.viridis(np.linspace(0, 0.8, max(len(Ic_listp), len(Ic_listm))))
-        # 左右两个子图, 分别画正负向的Ic分布
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 6))
-        # 正向Ic分布
-        ax1.plot(V_plot, I_plot, 'o', markersize=2, label='data')
-        ax1.set_xlim(left=-V_plot.max()*0.3, right=V_plot.max()*1.1)
-        for n, Ic in enumerate(Ic_listp):
-            Ic_plot = Ic / I_plot_multiplier
-            ax1.hlines(Ic_plot, -V_plot.max()*0.2, V_plot.max(), linestyles='dashed', color=colors[n], label=f'Ic={Ic/1e-6:.4g} uA')
-            ax1.text(-V_plot.max()*0.29, Ic_plot, f'Ic={Ic/1e-6:.4g} uA', fontsize=10, color=colors[n])
-        ax1.set_ylim(bottom=Ic_listp[0]/I_plot_multiplier*0.8, top=Ic_listp[-1]/I_plot_multiplier*1.1)
-        ax1.set_title('Positive Ic Distribution')
-        ax1.set_xlabel('V(' + V_plot_suffix + 'V)')
-        ax1.set_ylabel('I(' + I_plot_suffix + 'A)')
-        ax1.legend()
-        ax1.grid()
-        # 负向Ic分布
-        ax2.plot(V_plot, I_plot, 'o', markersize=2, label='data')
-        ax2.set_xlim(left=V_plot.min()*1.1, right=-V_plot.min()*0.3)
-        for n, Ic in enumerate(Ic_listm[::-1]):
-            Ic_plot = Ic / I_plot_multiplier
-            ax2.hlines(Ic_plot, V_plot.min(), -V_plot.min()*0.2, linestyles='dashed', color=colors[n], label=f'-Ic={Ic/1e-6:.4g} uA')
-            ax2.text(-V_plot.min()*0.21, Ic_plot, f'-Ic={Ic/1e-6:.4g} uA', fontsize=10, color=colors[n])
-        ax2.set_ylim(bottom=Ic_listm[0]/I_plot_multiplier*1.1, top=Ic_listm[-1]/I_plot_multiplier*0.8)
-        ax2.set_title('Negative Ic Distribution')
-        ax2.set_xlabel('V(' + V_plot_suffix + 'V)')
-        ax2.set_ylabel('I(' + I_plot_suffix + 'A)')
-        ax2.legend()
-        ax2.grid()
-        plt.suptitle(self.filename)
-        plt.tight_layout()
-        if save_fig:
-            figname = os.path.splitext(self.filename)[0] + '_Ic_spread_JJs.png'
-            plt.savefig(self.file_path.replace(self.filename, figname))
-        plt.show()
-
-
-    def number_suffix(self, num: float) -> tuple[str, float]:
-        """
-        计算一个数的量级. 
-        返回一个数值的单位后缀和乘数. 例如: 1.23e-6 -> ('u', 1e-6)
-
-        Parameters:
-            num(float): 待计算量级的数.
-
-        Returns:
-            suffix(str): 数值的单位后缀.
-            multiplier(float): 数值的乘数.
-        """
-        num_abs = abs(num)
-        if num_abs > 1 or num_abs==0:
-            for (multiplier,suffix) in zip([1, 1e3, 1e6, 1e9, 1e12], ['', 'k', 'M', 'G', 'T']):
-                if num_abs < 1000:
-                    return (suffix, multiplier)
-                num_abs /= 1000
-        else:
-            for (multiplier,suffix) in zip([1, 1e-3, 1e-6, 1e-9, 1e-12, 1e-15], ['', 'm', 'u', 'n', 'p', 'f']):
-                if num_abs >= 1:
-                    return (suffix, multiplier)
-                num_abs *= 1000
+            
+        plot_Ic_spread_JJs_func(
+            self.I_data, self.V_data, self.Ic_listp, self.Ic_listm,
+            self.filename, self.file_path, save_fig
+        )
 
     def input_check(self):
         """
