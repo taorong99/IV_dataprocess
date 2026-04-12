@@ -7,23 +7,30 @@ Modified on 2024-11-18 18:00, by Tao Rong. Version 1.1. Optimize remove_V_offset
 Modified on 2024-12-27 22:00, by Tao Rong. Version 1.2. Add get_Rsg method. Add V_sg, Rsg_p, Rsg_m, Rsg_result attributes. Add linestyle parameter in plot_IV method.
 Modified on 2025-01-02 12:00, by Tao Rong. Didn't change version number. Add 'JJa' curve type. Add get_Ic_spread and plot_Ic_spread methods.  change {:.2f} to {:.4g} in plot_IV method.
 """
+
 import numpy as np
 import matplotlib.pyplot as plt
-import pandas as pd
-from scipy.stats import linregress #线性回归用于拟合R
-from scipy.stats import zscore #计算V_offset时去除离群点用
-from scipy.optimize import minimize
-from scipy.signal import find_peaks
 import os
-from IV_data_process.io.readers import read_iv_file, get_separator, IV_unit_convert
-from IV_data_process.preprocess.segments import IVdata_split_4_segments_func
-from IV_data_process.preprocess.offset import remove_V_offset_func
-from IV_data_process.analysis.classify import classify_curve, classify_JJo_JJs
-from IV_data_process.analysis.vg import get_Vg_func
-from IV_data_process.analysis.ic import get_Ic_func, get_Ic_list_func
-from IV_data_process.analysis.resistance import fit_R_func, get_Rsg_func
-from IV_data_process.plotting.iv_plotter import plot_IV_func
-from IV_data_process.plotting.spread_plotter import plot_Ic_spread_func, plot_Ic_spread_JJs_func
+from IV_data_process.io import read_iv_file, get_separator, IV_unit_convert
+from IV_data_process.preprocess import (
+    IVdata_split_4_segments_func,
+    remove_V_offset_func,
+)
+from IV_data_process.analysis import (
+    classify_curve,
+    classify_JJo_JJs,
+    get_Vg_func,
+    get_Ic_func,
+    get_Ic_list_func,
+    fit_R_func,
+    get_Rsg_func,
+)
+from IV_data_process.plotting import (
+    plot_IV_func,
+    plot_Ic_spread_func,
+    plot_Ic_spread_JJs_func,
+)
+
 plt.rcParams['font.sans-serif'] = ['SimHei']
 plt.rcParams['axes.unicode_minus'] = False
 
@@ -37,7 +44,7 @@ class IVDataProcess:
         data_type(str): 数据类型, 可选IV或VI. 分别代表两列数据是电流电压还是电压电流.
         I_unit(str): 电流单位, 默认为A.
         V_unit(str): 电压单位, 默认为V.
-        data_sep(str): IV数据分隔符, 
+        data_sep(str): IV数据分隔符,
         V_g(float): 结的gap电压, 默认为2.8e-3V.
         filename(str): 文件名.
         V_offset(float): V_offset值, 默认为0.0. V_offset值是指电压数据中的偏移值.
@@ -73,7 +80,7 @@ class IVDataProcess:
         get_Ic(): 获取Ic_fitp和Ic_fitm, 即正向和负向的临界电流.
         fit_R(): 对IV曲线进行R拟合, 得到Rp和Rm.
         get_Rsg(): 根据JJu类型曲线的回滞段, 得到subgap电阻的Rsg_p和Rsg_m, 以及插值的V1, V2.
-        get_Ic_spread(): 计算Ic_spread, 只会对JJa曲线进行计算. 
+        get_Ic_spread(): 计算Ic_spread, 只会对JJa曲线进行计算.
         IVdata_split_4_segments(): 将数组 I_data和V_data 分成四段: 上升段、下降到零段、下降段、上升到零段.
         Vdata_correct(): 矫正V_data的正负号.
         plot_IV(): 画IV曲线图, 根据I_data和V_data而不是I_raw和V_raw. 画图时会根据IV曲线的类型, 临界电流, R拟合结果, V_g等信息进行标注. 画图时会自动调整电流和电压的单位, 使得数值不会太大或太小.
@@ -81,8 +88,17 @@ class IVDataProcess:
     """
 
     ALLOWED_DATA_TYPE = ["IV", "VI"]
-    
-    def __init__(self, file_path: str, data_type: str, I_unit: str="A", V_unit: str="V", data_sep: str=None, V_g: float=2.8e-3, V_sg: float=2.0e-3):
+
+    def __init__(
+        self,
+        file_path: str,
+        data_type: str,
+        I_unit: str = "A",
+        V_unit: str = "V",
+        data_sep: str = None,
+        V_g: float = 2.8e-3,
+        V_sg: float = 2.0e-3,
+    ):
         """
         类初始化函数
 
@@ -106,15 +122,18 @@ class IVDataProcess:
         self.fit_result = np.array([None, None, None, None, None, None])
         self.input_check()
 
-
     def file_read(self):
         """
         根据file_path读取数据文件, 得到self.I, self.V两个数组(量纲为A, V), 同时还会保存原始数据在self.I_raw, self.V_raw的两个数组中.
         """
-        self.I_data, self.V_data, self.I_raw, self.V_raw, self.data_sep = read_iv_file(self.file_path, self.data_type, self.I_unit, self.V_unit, self.data_sep)
+        self.I_data, self.V_data, self.I_raw, self.V_raw, self.data_sep = read_iv_file(
+            self.file_path, self.data_type, self.I_unit, self.V_unit, self.data_sep
+        )
         return (self.I_data, self.V_data, self.I_raw, self.V_raw)
 
-    def IV_unit_convert(self, I_raw: np.ndarray, V_raw: np.ndarray, I_unit: str, V_unit: str) -> tuple[np.ndarray, np.ndarray]:
+    def IV_unit_convert(
+        self, I_raw: np.ndarray, V_raw: np.ndarray, I_unit: str, V_unit: str
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
         将原始数据转换为指定单位的数据.
 
@@ -123,7 +142,7 @@ class IVDataProcess:
             V_raw(np.array): 原始电压数据.
             I_unit(str): 电流单位.
             V_unit(str): 电压单位.
-        
+
         Returns:
             I_data(np.ndarray): 转换后的电流数据.
             V_data(np.ndarray): 转换后的电压数据.
@@ -151,20 +170,22 @@ class IVDataProcess:
         Returns:
             V_offset(float): V_offset值.
         """
-        V_data_new, V_offset, V_noise = remove_V_offset_func(self.I_data, self.V_data, V_offset_threshold)
+        V_data_new, V_offset, V_noise = remove_V_offset_func(
+            self.I_data, self.V_data, V_offset_threshold
+        )
         self.V_noise = V_noise
         self.V_offset = V_offset
         self.V_data = V_data_new
         return V_offset
-    
+
     def remove_offset(self, I_offset_threshold=1e-6, V_offset_threshold=0.01e-3):
         """
         取出I_data和V_data中的offset. JJa和JJu曲线使用I下降段的数据, 其他曲线使用所有数据.
         如果是半边扫描的数据, 即I>0或I<0的数据点不足2个, 则根据I最接近0的两个点来计算V_offset.
         阈值和最大值的0.01倍中较小的作为有效阈值.
-        如果是正负扫描的数据, 则将正负段分为对照组与数据处理组, 用对照组中的每个I, 在数据处理组中进行插值, 然后记录结果差, V_offset就是结果差的均值. 处理完V_offset后, 再用同样的方法计算I_offset. 
+        如果是正负扫描的数据, 则将正负段分为对照组与数据处理组, 用对照组中的每个I, 在数据处理组中进行插值, 然后记录结果差, V_offset就是结果差的均值. 处理完V_offset后, 再用同样的方法计算I_offset.
         对于实际测试数据的特点, 必须要先去除V_offset, 才能有效计算I_offset.
-        
+
         Parameters:
             I_offset_threshold(float): I_offset阈值, 默认为1e-6A. 该阈值和0.01倍最大数据中的较小者作为有效阈值, 计算得到的I_offset值大于有效阈值才有效. 否则I_offset=0.
             V_offset_threshold(float): V_offset阈值, 默认为0.01e-3V. 该阈值和0.01倍最大数据中的较小者作为有效阈值, 计算得到的V_offset值大于有效阈值才有效. 否则V_offset=0.
@@ -175,12 +196,12 @@ class IVDataProcess:
         if not hasattr(self, 'curve_type'):
             self.curve_classifier()
         if not hasattr(self, 'segms'):
-                self.IVdata_split_4_segments(self.I_data, self.V_data)
+            self.IVdata_split_4_segments(self.I_data, self.V_data)
         if self.curve_type == 'JJa' or self.curve_type == 'JJu':
             I_calarray = np.concatenate([self.segms[1]['I'], self.segms[3]['I']])
             V_calarray = np.concatenate([self.segms[1]['V'], self.segms[3]['V']])
-            print(len(I_calarray[I_calarray>0]), len(I_calarray[I_calarray<0]))
-        else:            
+            print(len(I_calarray[I_calarray > 0]), len(I_calarray[I_calarray < 0]))
+        else:
             I_calarray = self.I_data
             V_calarray = self.V_data
         # 按照I递增来排序, 因为后面插值要求递增
@@ -189,13 +210,16 @@ class IVDataProcess:
         # plt.figure()
         # plt.plot(V_calarray, I_calarray, 'o-', markersize=3)
         # plt.show()
-        
-        if len(I_calarray[I_calarray>0]) < 2 or len(I_calarray[I_calarray<0]) < 2:
+
+        if len(I_calarray[I_calarray > 0]) < 2 or len(I_calarray[I_calarray < 0]) < 2:
             # 如果是半边扫描的数据, 即I>0或I<0的数据点不足2个, 则只根据I最接近0的两个点来计算V_offset.
             I_calarray = I_calarray[np.argsort(abs(I_calarray))[:2]]
             V_calarray = V_calarray[np.argsort(abs(I_calarray))[:2]]
             V_offset = np.mean(V_calarray)
-            if abs(V_offset) < V_offset_threshold and abs(V_offset) < 0.01*abs(V_calarray).max():
+            if (
+                abs(V_offset) < V_offset_threshold
+                and abs(V_offset) < 0.01 * abs(V_calarray).max()
+            ):
                 V_offset = 0.0
             self.V_data = self.V_data - V_offset
             self.V_offset = V_offset
@@ -203,42 +227,44 @@ class IVDataProcess:
             print('V_offset calculated from two branches:', V_offset)
             self.IVdata_split_4_segments(self.I_data, self.V_data)
             return V_offset, 0.0
-        
+
         # 去除I_calarray和V_calarray中符号相异的点
-        mask = (I_calarray >= 0) & (V_calarray >= 0) | (I_calarray <= 0) & (V_calarray <= 0)
+        mask = (I_calarray >= 0) & (V_calarray >= 0) | (I_calarray <= 0) & (
+            V_calarray <= 0
+        )
         I_calarray = I_calarray[mask]
         V_calarray = V_calarray[mask]
 
         # 长度小的作为对照组, 长度大的作为数据处理组
-        if len(I_calarray[I_calarray>0]) <= len(I_calarray[I_calarray<0]):
-            I_control = I_calarray[I_calarray>0]
-            V_control = V_calarray[I_calarray>0]
-            I_process = I_calarray[I_calarray<0]
-            V_process = V_calarray[I_calarray<0]
+        if len(I_calarray[I_calarray > 0]) <= len(I_calarray[I_calarray < 0]):
+            I_control = I_calarray[I_calarray > 0]
+            V_control = V_calarray[I_calarray > 0]
+            I_process = I_calarray[I_calarray < 0]
+            V_process = V_calarray[I_calarray < 0]
         else:
-            I_control = I_calarray[I_calarray<0]
-            V_control = V_calarray[I_calarray<0]
-            I_process = I_calarray[I_calarray>0]
-            V_process = V_calarray[I_calarray>0]
+            I_control = I_calarray[I_calarray < 0]
+            V_control = V_calarray[I_calarray < 0]
+            I_process = I_calarray[I_calarray > 0]
+            V_process = V_calarray[I_calarray > 0]
 
         # 先粗矫一轮offset, 根据对照组的最远点, 找到数据处理组中最接近的点, 计算两者的平均值作为粗矫offset
         V_offset_rough = 0.0
         pass
-        
+
         # 对于对照组中的每个I, 在数据处理组中进行插值, 然后记录结果差, 插值用的I必须在±90%范围内
         V_offs = []
         sort_indeices = np.argsort(I_process)
         I_process, V_process = I_process[sort_indeices], V_process[sort_indeices]
         for i, v in zip(I_control, V_control):
-            mask = (abs(I_process)>abs(i*0.9)) & (abs(I_process)<abs(i*1.1))
+            mask = (abs(I_process) > abs(i * 0.9)) & (abs(I_process) < abs(i * 1.1))
             # print(i,I_process)
             if len(I_process[mask]) >= 2:
                 V_interp = np.interp(-i, I_process[mask], V_process[mask])
                 # print(i,v,V_interp)
-                V_offs.append(0.5*(v + V_interp))
-        #去除离群点
+                V_offs.append(0.5 * (v + V_interp))
+        # 去除离群点
         V_offs = np.array(V_offs)
-        V_offs = V_offs[abs(V_offs - np.mean(V_offs)) < 2*np.std(V_offs)]
+        V_offs = V_offs[abs(V_offs - np.mean(V_offs)) < 2 * np.std(V_offs)]
         V_offset = np.mean(V_offs) if len(V_offs) > 0 else 0.0
         # if abs(V_offset) < V_offset_threshold and abs(V_offset) < 0.01*abs(self.V_data).max():
         #     V_offset = 0.0
@@ -253,10 +279,10 @@ class IVDataProcess:
         sort_indeices = np.argsort(V_process)
         I_process, V_process = I_process[sort_indeices], V_process[sort_indeices]
         for i, v in zip(I_control, V_control):
-            mask = (abs(V_process)>abs(v*0.9)) & (abs(V_process)<abs(v*1.1))
+            mask = (abs(V_process) > abs(v * 0.9)) & (abs(V_process) < abs(v * 1.1))
             if len(V_process[mask]) >= 2:
                 I_interp = np.interp(-v, V_process[mask], I_process[mask])
-                I_offs.append(0.5*(i + I_interp))
+                I_offs.append(0.5 * (i + I_interp))
         I_offset = np.mean(I_offs) if len(I_offs) > 0 else 0.0
         # if abs(I_offset) < I_offset_threshold and abs(I_offset) < 0.01*abs(self.I_data).max():
         #     I_offset = 0.0
@@ -270,7 +296,7 @@ class IVDataProcess:
         判断IV曲线的类型, 并返回.
         """
         curve_type = classify_curve(self.I_data, self.V_data, self.V_g)
-        if curve_type == 'JJo': # 进一步区分 JJo 和 JJs
+        if curve_type == 'JJo':  # 进一步区分 JJo 和 JJs
             curve_type = self.classify_JJo_JJs()
         self.curve_type = curve_type
         return curve_type
@@ -291,22 +317,28 @@ class IVDataProcess:
             self.segms = self.IVdata_split_4_segments(self.I_data, self.V_data)
         return get_Vg_func(self.curve_type, self.segms)
 
-    def get_Ic(self, Ic_ests: list=[None, None]) -> tuple[float, float]:
-        
+    def get_Ic(self, Ic_ests: list = [None, None]) -> tuple[float, float]:
+
         n_convolve = getattr(self, 'n_convolve', 1)
         if not hasattr(self, 'segms'):
             self.segms = self.IVdata_split_4_segments(self.I_data, self.V_data)
         segms = self.segms
-        Ic_fitp, Ic_fitm = get_Ic_func(self.curve_type, self.I_data, self.V_data, n_convolve, segms, Ic_ests)
-       
+        Ic_fitp, Ic_fitm = get_Ic_func(
+            self.curve_type, self.I_data, self.V_data, n_convolve, segms, Ic_ests
+        )
+
         self.Ic_fitp, self.Ic_fitm = (Ic_fitp, Ic_fitm)
         self.fit_result[0], self.fit_result[1] = (Ic_fitp, Ic_fitm)
         if self.curve_type == 'JJs':
             self.get_Ic_list(Ic_fitp, Ic_fitm)
         return (Ic_fitp, Ic_fitm)
 
-    def get_Ic_list(self, Ic_fitp: float, Ic_fitm: float, Ic_interval: float=5e-05) -> list:
-        p_list, m_list = get_Ic_list_func(self.curve_type, self.segms, Ic_fitp, Ic_fitm, Ic_interval)
+    def get_Ic_list(
+        self, Ic_fitp: float, Ic_fitm: float, Ic_interval: float = 5e-05
+    ) -> list:
+        p_list, m_list = get_Ic_list_func(
+            self.curve_type, self.segms, Ic_fitp, Ic_fitm, Ic_interval
+        )
         self.Ic_listp = p_list
         self.Ic_listm = m_list
 
@@ -314,7 +346,9 @@ class IVDataProcess:
         Ic_listp = getattr(self, 'Ic_listp', None)
         Ic_listm = getattr(self, 'Ic_listm', None)
         num_JJ = getattr(self, 'num_JJ', None)
-        if self.curve_type == 'JJs' and (Ic_listp is None or Ic_listm is None or num_JJ is None):
+        if self.curve_type == 'JJs' and (
+            Ic_listp is None or Ic_listm is None or num_JJ is None
+        ):
             self.get_Ic_list(self.Ic_fitp, self.Ic_fitm)
             Ic_listp = self.Ic_listp
             Ic_listm = self.Ic_listm
@@ -323,9 +357,29 @@ class IVDataProcess:
             print(self.num_JJ)
             num_JJ = self.num_JJ
 
-        R_fitp, R_fitm, Vintcp_p, Vintcp_m = fit_R_func(self.curve_type, self.I_data, self.V_data, self.V_g, Ic_listp, Ic_listm, self.Ic_fitp, self.Ic_fitm, num_JJ)
-        self.fit_result[2], self.fit_result[3], self.fit_result[4], self.fit_result[5] = (R_fitp, R_fitm, Vintcp_p, Vintcp_m)
-        self.R_fitp, self.R_fitm, self.Vintcp_p, self.Vintcp_m = (R_fitp, R_fitm, Vintcp_p, Vintcp_m)
+        R_fitp, R_fitm, Vintcp_p, Vintcp_m = fit_R_func(
+            self.curve_type,
+            self.I_data,
+            self.V_data,
+            self.V_g,
+            Ic_listp,
+            Ic_listm,
+            self.Ic_fitp,
+            self.Ic_fitm,
+            num_JJ,
+        )
+        (
+            self.fit_result[2],
+            self.fit_result[3],
+            self.fit_result[4],
+            self.fit_result[5],
+        ) = (R_fitp, R_fitm, Vintcp_p, Vintcp_m)
+        self.R_fitp, self.R_fitm, self.Vintcp_p, self.Vintcp_m = (
+            R_fitp,
+            R_fitm,
+            Vintcp_p,
+            Vintcp_m,
+        )
         return (R_fitp, R_fitm, Vintcp_p, Vintcp_m)
 
     def get_Rsg(self) -> tuple[float, float, float, float, float, float]:
@@ -338,23 +392,32 @@ class IVDataProcess:
         if self.curve_type != 'JJu':
             self.Rsg_result = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
             return self.Rsg_result
-        segms = getattr(self, 'segms', self.IVdata_split_4_segments(self.I_data, self.V_data))
+        segms = getattr(
+            self, 'segms', self.IVdata_split_4_segments(self.I_data, self.V_data)
+        )
         result = get_Rsg_func(self.curve_type, segms, self.V_sg)
         self.Rsg_p, self.Rsg_m = (result[0], result[3])
         self.Rsg_result = result
         return result
 
-    def get_Ic_spread(self, sigma: float=0.02, print_info: bool=False) -> tuple[np.ndarray, list, float]:
-        from IV_data_process.analysis.ic_spread import get_Ic_spread_func
+    def get_Ic_spread(
+        self, sigma: float = 0.02, print_info: bool = False
+    ) -> tuple[np.ndarray, list, float]:
+        from IV_data_process.analysis import get_Ic_spread_func
+
         segms = getattr(self, 'segms', None)
-        Ic_array, counts, Vg_optimal, num_JJ = get_Ic_spread_func(self.curve_type, segms, self.V_g, sigma, print_info)
+        Ic_array, counts, Vg_optimal, num_JJ = get_Ic_spread_func(
+            self.curve_type, segms, self.V_g, sigma, print_info
+        )
         self.Vg_optimal = Vg_optimal
         self.JJ_counts = counts
         self.num_JJ = num_JJ
         self.Ic_array = Ic_array
         return (Ic_array, counts, Vg_optimal)
 
-    def IVdata_split_4_segments(self, I_data: np.ndarray, V_data: np.ndarray) -> list[dict, dict, dict, dict]:
+    def IVdata_split_4_segments(
+        self, I_data: np.ndarray, V_data: np.ndarray
+    ) -> list[dict, dict, dict, dict]:
         """
         将数组I_data和V_data 分成四段: 上升段、下降到零段、下降段、上升到零段. 对应IV曲线的四个区间, 四段区间首尾取值是有重复的, 例如上升段最后一个点和下降到零段的第一个点是重复的.
         该函数可以识别I从0扫到最大再到最小, 也可以I从0先扫到最小再最大, 即正反的IV曲线. 但最小到最大间必须是连续的.
@@ -362,7 +425,7 @@ class IVDataProcess:
         Parameters:
             I_data(np.ndarray): 电流数据.
             V_data(np.ndarray): 电压数据.
-        
+
         Returns:
             segms(list[dict, dict, dict, dict]): 四段IV曲线的字典, 字典的key是'I'和'V', value是对应的电流和电压数据
         """
@@ -376,56 +439,76 @@ class IVDataProcess:
         """
         I = self.I_data
         V = self.V_data
-        if np.mean(V[I>0]) < 0 or np.mean(V[I<0]) > 0:
+        if np.mean(V[I > 0]) < 0 or np.mean(V[I < 0]) > 0:
             self.V_data = -self.V_data
             if hasattr(self, 'I_segms'):
                 self.IVdata_split_4_segments(self.I_data, self.V_data)
             print("The sign of V_data is corrected.")
 
-    def plot_IV(self, linestyle=None, save_fig: bool=False):
+    def plot_IV(self, linestyle=None, save_fig: bool = False):
         """
         画IV曲线图, 根据I_data和V_data而不是I_raw和V_raw. 画图时会根据IV曲线的类型, 临界电流, R拟合结果, V_g等信息进行标注. 画图时会自动调整电流和电压的单位, 使得数值不会太大或太小.
 
         Parameters:
             linestyle(str): 画图的线型, 默认为None, 即JJo和R是数据点, JJu是实线.
             save_fig(bool): 是否保存图片, 默认为False.
-        """        
+        """
         Rsg_p = getattr(self, 'Rsg_p', None)
         Rsg_m = getattr(self, 'Rsg_m', None)
         Vg_optimal = getattr(self, 'Vg_optimal', None)
         num_JJ = getattr(self, 'num_JJ', None)
-        
+
         plot_IV_func(
-            self.I_data, self.V_data, self.fit_result, self.curve_type, self.V_g,
-            self.filename, self.file_path, Rsg_p, Rsg_m, Vg_optimal, num_JJ,
-            linestyle, save_fig
+            self.I_data,
+            self.V_data,
+            self.fit_result,
+            self.curve_type,
+            self.V_g,
+            self.filename,
+            self.file_path,
+            Rsg_p,
+            Rsg_m,
+            Vg_optimal,
+            num_JJ,
+            linestyle,
+            save_fig,
         )
         return None
-    
-    def plot_Ic_spread(self, save_fig: bool=False):
+
+    def plot_Ic_spread(self, save_fig: bool = False):
         if self.curve_type not in ['JJa', 'JJs']:
             return None
         if self.curve_type == 'JJs':
             self.plot_Ic_spread_JJs(save_fig=save_fig)
             return None
-        
+
         if not hasattr(self, 'Vg_optimal'):
             self.get_Ic_spread()
 
         plot_Ic_spread_func(
-            self.Ic_array, self.JJ_counts, self.Vg_optimal, self.num_JJ,
-            self.filename, self.file_path, save_fig
+            self.Ic_array,
+            self.JJ_counts,
+            self.Vg_optimal,
+            self.num_JJ,
+            self.filename,
+            self.file_path,
+            save_fig,
         )
 
-    def plot_Ic_spread_JJs(self, save_fig: bool=False):
+    def plot_Ic_spread_JJs(self, save_fig: bool = False):
         if self.curve_type != 'JJs':
             return None
         if not hasattr(self, 'Ic_listp') or not hasattr(self, 'Ic_listm'):
             self.get_Ic()
-            
+
         plot_Ic_spread_JJs_func(
-            self.I_data, self.V_data, self.Ic_listp, self.Ic_listm,
-            self.filename, self.file_path, save_fig
+            self.I_data,
+            self.V_data,
+            self.Ic_listp,
+            self.Ic_listm,
+            self.filename,
+            self.file_path,
+            save_fig,
         )
 
     def input_check(self):
@@ -444,4 +527,3 @@ class IVDataProcess:
             raise ValueError("V_unit must be a string.")
         if self.data_sep is not None and not isinstance(self.data_sep, str):
             raise ValueError("data_sep must be a string or None.")
-        
