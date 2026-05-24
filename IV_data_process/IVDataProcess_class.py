@@ -55,7 +55,7 @@ class IVDataProcess:
 
     当前类同时承担两类职责：
 
-    1. 保存输入配置与工作数据，例如 `file_path`、`I_data`、`V_data`
+    1. 保存输入配置与工作数据，例如 `file_path` 和 `self.results.load`
     2. 通过 `self.results` 承载结构化分析结果
 
     分析结果不再散挂在 `self.xxx` 上，而是统一收口到
@@ -96,6 +96,77 @@ class IVDataProcess:
             for segment in self.results.segments.segments
         ]
 
+    def _require_load_result(self) -> DataLoadResult:
+        """确保加载结果已存在，并返回工作数据承载对象。"""
+
+        if self.results.load.status is not ResultStatus.OK:
+            raise RuntimeError("工作数据尚不可用，请先执行 file_read() 或 run_pipeline()。")
+        return self.results.load
+
+    def _get_i_data(self) -> np.ndarray:
+        """读取当前工作电流数据。"""
+
+        load = self._require_load_result()
+        if load.i_data is None:
+            raise RuntimeError("当前工作电流数据为空，请检查 self.results.load。")
+        return load.i_data
+
+    def _get_v_data(self) -> np.ndarray:
+        """读取当前工作电压数据。"""
+
+        load = self._require_load_result()
+        if load.v_data is None:
+            raise RuntimeError("当前工作电压数据为空，请检查 self.results.load。")
+        return load.v_data
+
+    def _get_i_raw(self) -> np.ndarray:
+        """读取原始电流数据。"""
+
+        load = self._require_load_result()
+        if load.i_raw is None:
+            raise RuntimeError("原始电流数据为空，请检查 self.results.load。")
+        return load.i_raw
+
+    def _get_v_raw(self) -> np.ndarray:
+        """读取原始电压数据。"""
+
+        load = self._require_load_result()
+        if load.v_raw is None:
+            raise RuntimeError("原始电压数据为空，请检查 self.results.load。")
+        return load.v_raw
+
+    @property
+    def I_data(self) -> np.ndarray:
+        return self._get_i_data()
+
+    @I_data.setter
+    def I_data(self, value: np.ndarray) -> None:
+        self._require_load_result().i_data = value
+
+    @property
+    def V_data(self) -> np.ndarray:
+        return self._get_v_data()
+
+    @V_data.setter
+    def V_data(self, value: np.ndarray) -> None:
+        self._require_load_result().v_data = value
+
+    @property
+    def I_raw(self) -> np.ndarray:
+        return self._get_i_raw()
+
+    @I_raw.setter
+    def I_raw(self, value: np.ndarray) -> None:
+        self._require_load_result().i_raw = value
+
+    @property
+    def V_raw(self) -> np.ndarray:
+        return self._get_v_raw()
+
+    @V_raw.setter
+    def V_raw(self, value: np.ndarray) -> None:
+        self._require_load_result().v_raw = value
+
     def _ensure_segments(self) -> list[dict]:
         """确保结构化分段结果已就绪，并返回旧格式分段供底层函数复用。"""
 
@@ -103,7 +174,7 @@ class IVDataProcess:
         if segms:
             return segms
 
-        self.IVdata_split_4_segments(self.I_data, self.V_data)
+        self.IVdata_split_4_segments(self._get_i_data(), self._get_v_data())
         return self._result_segments_to_legacy()
 
     def _get_curve_type(self) -> str | None:
@@ -226,22 +297,24 @@ class IVDataProcess:
 
     def file_read(self):
         """
-        根据file_path读取数据文件, 得到self.I, self.V两个数组(量纲为A, V), 同时还会保存原始数据在self.I_raw, self.V_raw的两个数组中.
+        根据 `file_path` 读取数据文件，并将当前工作数据与原始数据
+        统一写入 `self.results.load`。
         """
-        self.I_data, self.V_data, self.I_raw, self.V_raw, self.data_sep = read_iv_file(
+        i_data, v_data, i_raw, v_raw, data_sep = read_iv_file(
             self.file_path, self.data_type, self.I_unit, self.V_unit, self.data_sep
         )
+        self.data_sep = data_sep
         self.results.load = DataLoadResult(
             status=ResultStatus.OK,
-            i_data=self.I_data,
-            v_data=self.V_data,
-            i_raw=self.I_raw,
-            v_raw=self.V_raw,
-            data_sep=self.data_sep,
+            i_data=i_data,
+            v_data=v_data,
+            i_raw=i_raw,
+            v_raw=v_raw,
+            data_sep=data_sep,
             i_offset_removed=False,
             v_offset_removed=False,
         )
-        return (self.I_data, self.V_data, self.I_raw, self.V_raw)
+        return (i_data, v_data, i_raw, v_raw)
 
     def IV_unit_convert(
         self, I_raw: np.ndarray, V_raw: np.ndarray, I_unit: str, V_unit: str
@@ -282,15 +355,14 @@ class IVDataProcess:
         Returns:
             V_offset(float): V_offset值.
         """
+        load = self._require_load_result()
         V_data_new, V_offset, V_noise = remove_V_offset_func(
-            self.I_data, self.V_data, V_offset_threshold
+            load.i_data, load.v_data, V_offset_threshold
         )
         self.V_noise = V_noise
         self.V_offset = V_offset
-        self.V_data = V_data_new
-        if self.results.load.status is ResultStatus.OK:
-            self.results.load.v_data = self.V_data
-            self.results.load.v_offset_removed = True
+        load.v_data = V_data_new
+        load.v_offset_removed = True
         self.results.offset = OffsetResult(
             status=ResultStatus.OK,
             v_offset=V_offset,
@@ -315,13 +387,16 @@ class IVDataProcess:
         """
         curve_type = self._ensure_curve_type()
         segms = self._ensure_segments()
+        load = self._require_load_result()
+        i_data = self._get_i_data()
+        v_data = self._get_v_data()
         if curve_type == 'JJa' or curve_type == 'JJu':
             I_calarray = np.concatenate([segms[1]['I'], segms[3]['I']])
             V_calarray = np.concatenate([segms[1]['V'], segms[3]['V']])
             print(len(I_calarray[I_calarray > 0]), len(I_calarray[I_calarray < 0]))
         else:
-            I_calarray = self.I_data
-            V_calarray = self.V_data
+            I_calarray = i_data
+            V_calarray = v_data
         # 按照I递增来排序, 因为后面插值要求递增
         # I_calarray, V_calarray = zip(*sorted(zip(I_calarray, V_calarray), key=lambda x: x[0]))
         # I_calarray, V_calarray = np.array(I_calarray), np.array(V_calarray)
@@ -339,21 +414,20 @@ class IVDataProcess:
                 and abs(V_offset) < 0.01 * abs(V_calarray).max()
             ):
                 V_offset = 0.0
-            self.V_data = self.V_data - V_offset
+            v_data = v_data - V_offset
             self.V_offset = V_offset
             self.I_offset = 0.0
-            if self.results.load.status is ResultStatus.OK:
-                self.results.load.v_data = self.V_data
-                self.results.load.i_data = self.I_data
-                self.results.load.v_offset_removed = True
-                self.results.load.i_offset_removed = False
+            load.v_data = v_data
+            load.i_data = i_data
+            load.v_offset_removed = True
+            load.i_offset_removed = False
             self.results.offset = OffsetResult(
                 status=ResultStatus.OK,
                 v_offset=V_offset,
                 i_offset=0.0,
             )
             print('V_offset calculated from two branches:', V_offset)
-            self.IVdata_split_4_segments(self.I_data, self.V_data)
+            self.IVdata_split_4_segments(i_data, v_data)
             return V_offset, 0.0
 
         # 去除I_calarray和V_calarray中符号相异的点
@@ -394,10 +468,10 @@ class IVDataProcess:
         V_offs = np.array(V_offs)
         V_offs = V_offs[abs(V_offs - np.mean(V_offs)) < 2 * np.std(V_offs)]
         V_offset = np.mean(V_offs) if len(V_offs) > 0 else 0.0
-        # if abs(V_offset) < V_offset_threshold and abs(V_offset) < 0.01*abs(self.V_data).max():
+        # if abs(V_offset) < V_offset_threshold and abs(V_offset) < 0.01*abs(v_data).max():
         #     V_offset = 0.0
         # self.V_offset = V_offset
-        self.V_data = self.V_data - V_offset
+        v_data = v_data - V_offset
         print('V_offset calculated from two branches:', V_offset)
 
         # 处理完V_offset后, 再用同样的方法计算I_offset. 这里必须要先去除V_offset, 才能有效计算I_offset.
@@ -412,15 +486,14 @@ class IVDataProcess:
                 I_interp = np.interp(-v, V_process[mask], I_process[mask])
                 I_offs.append(0.5 * (i + I_interp))
         I_offset = np.mean(I_offs) if len(I_offs) > 0 else 0.0
-        # if abs(I_offset) < I_offset_threshold and abs(I_offset) < 0.01*abs(self.I_data).max():
+        # if abs(I_offset) < I_offset_threshold and abs(I_offset) < 0.01*abs(i_data).max():
         #     I_offset = 0.0
-        self.I_data = self.I_data - I_offset
+        i_data = i_data - I_offset
         self.I_offset = I_offset
-        if self.results.load.status is ResultStatus.OK:
-            self.results.load.v_data = self.V_data
-            self.results.load.i_data = self.I_data
-            self.results.load.v_offset_removed = True
-            self.results.load.i_offset_removed = True
+        load.v_data = v_data
+        load.i_data = i_data
+        load.v_offset_removed = True
+        load.i_offset_removed = True
         self.results.offset = OffsetResult(
             status=ResultStatus.OK,
             v_offset=V_offset,
@@ -428,7 +501,7 @@ class IVDataProcess:
         )
         print('I_offset calculated from two branches:', I_offset)
         print(f'V_offset/I_offset: {V_offset/I_offset}')
-        self.IVdata_split_4_segments(self.I_data, self.V_data)
+        self.IVdata_split_4_segments(i_data, v_data)
 
     def curve_classifier(self) -> str | None:
         """
@@ -436,8 +509,8 @@ class IVDataProcess:
         """
         segms = self._result_segments_to_legacy() or None
         result = run_classification(
-            self.I_data,
-            self.V_data,
+            self._get_i_data(),
+            self._get_v_data(),
             self.V_g,
             segms=segms,
             curve_type_override=self.config.curve_type_override,
@@ -462,8 +535,8 @@ class IVDataProcess:
         segms = self._ensure_segments()
         result = run_ic_analysis(
             curve_type,
-            self.I_data,
-            self.V_data,
+            self._get_i_data(),
+            self._get_v_data(),
             n_convolve,
             segms,
             Ic_ests,
@@ -513,8 +586,8 @@ class IVDataProcess:
 
         result = run_resistance_fit(
             curve_type,
-            self.I_data,
-            self.V_data,
+            self._get_i_data(),
+            self._get_v_data(),
             self.V_g,
             ic_fitp=ic_fitp,
             ic_fitm=ic_fitm,
@@ -574,14 +647,13 @@ class IVDataProcess:
         """
         矫正V_data的正负号. 确保I和V的符号一致, 即电阻是正数. 矫正的条件是I在正值或者负值时, V的值不是正值或者负值. 如果之前IV已经分成了四段, 还需要重新分段.
         """
-        I = self.I_data
-        V = self.V_data
+        I = self._get_i_data()
+        V = self._get_v_data()
         if np.mean(V[I > 0]) < 0 or np.mean(V[I < 0]) > 0:
-            self.V_data = -self.V_data
-            if self.results.load.status is ResultStatus.OK:
-                self.results.load.v_data = self.V_data
+            corrected_v = -V
+            self.results.load.v_data = corrected_v
             if self.results.segments.status is ResultStatus.OK:
-                self.IVdata_split_4_segments(self.I_data, self.V_data)
+                self.IVdata_split_4_segments(I, corrected_v)
             print("The sign of V_data is corrected.")
 
     def plot_IV(self, linestyle=None, save_fig: bool = False):
@@ -602,8 +674,8 @@ class IVDataProcess:
         num_JJ = self._get_num_jj()
 
         plot_IV_func(
-            self.I_data,
-            self.V_data,
+            self._get_i_data(),
+            self._get_v_data(),
             self._build_fit_result_array(),
             curve_type,
             self.V_g,
@@ -647,8 +719,8 @@ class IVDataProcess:
             self.get_Ic()
 
         plot_Ic_spread_JJs_func(
-            self.I_data,
-            self.V_data,
+            self._get_i_data(),
+            self._get_v_data(),
             self.results.ic.ic_listp,
             self.results.ic.ic_listm,
             self.filename,
