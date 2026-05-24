@@ -11,6 +11,7 @@ Modified on 2025-01-02 12:00, by Tao Rong. Didn't change version number. Add 'JJ
 import numpy as np
 import matplotlib.pyplot as plt
 import os
+from IV_data_process.core import IVAnalysisResults, PipelineConfig, PipelineRunResult
 from IV_data_process.io import read_iv_file, get_separator, IV_unit_convert
 from IV_data_process.preprocess import (
     IVdata_split_4_segments_func,
@@ -30,6 +31,7 @@ from IV_data_process.plotting import (
     plot_Ic_spread_func,
     plot_Ic_spread_JJs_func,
 )
+from IV_data_process.service.pipeline import run_pipeline as run_structured_pipeline
 
 plt.rcParams['font.sans-serif'] = ['SimHei']
 plt.rcParams['axes.unicode_minus'] = False
@@ -120,7 +122,39 @@ class IVDataProcess:
         self.filename = os.path.basename(file_path)
         self.V_offset = 0.0
         self.fit_result = np.array([None, None, None, None, None, None])
+        self.config = PipelineConfig(
+            data_type=data_type,
+            i_unit=I_unit,
+            v_unit=V_unit,
+            data_sep=data_sep,
+            v_g=V_g,
+            v_sg=V_sg,
+        )
+        self.results = IVAnalysisResults()
         self.input_check()
+
+    def _sync_attrs_from_config(self, config: PipelineConfig) -> None:
+        """把配置对象中的关键字段同步回当前实例属性。"""
+
+        self.data_type = config.data_type
+        self.I_unit = config.i_unit
+        self.V_unit = config.v_unit
+        self.data_sep = config.data_sep
+        self.V_g = config.v_g
+        self.V_sg = config.v_sg
+        self.n_convolve = config.n_convolve
+
+    def run_pipeline(self, config: PipelineConfig = None) -> PipelineRunResult:
+        """执行一轮完整分析，并将配置与结果收口到当前对象。"""
+
+        active_config = config or self.config
+        self.config = active_config
+        self._sync_attrs_from_config(active_config)
+
+        run_result = run_structured_pipeline(self.file_path, active_config)
+        self.results = run_result.results
+        self.config = run_result.config
+        self._sync_attrs_from_config(self.config)
 
     def file_read(self):
         """
