@@ -62,9 +62,9 @@ def get_Ic_func(curve_type: str, I_data: np.ndarray, V_data: np.ndarray, n_convo
             V = V[mask]
             I = I[mask]
         elif (n == 2 or n == 3) and Ic_ests[1] is not None:
-            mask = (I < Ic_ests[1] * 0.85) & (I > Ic_ests[1] * 1.15)
+            mask = (I < Ic_ests[1] * 0.85 / I_norm) & (I > Ic_ests[1] * 1.15 / I_norm)
             if len(I[mask]) < 3:
-                mask = np.argsort(abs(I - Ic_ests[1]))[:3]
+                mask = np.argsort(abs(I - Ic_ests[1] / I_norm))[:3]
                 mask = np.sort(mask)
             V = V[mask]
             I = I[mask]
