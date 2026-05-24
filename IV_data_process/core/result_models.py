@@ -10,9 +10,6 @@ from .result_status import ResultIssue, ResultStatus
 @dataclass
 class DataLoadResult:
     """表示一次 IV 文件读取与原始列归一化的结果。
-
-    这个对象对应当前散挂的：
-    `I_data`、`V_data`、`I_raw`、`V_raw` 和 `data_sep`。
     其中 `i_offset_removed` / `v_offset_removed` 用于标记当前工作数据
     是否已经完成相应维度的 offset 修正。
     """
@@ -30,11 +27,7 @@ class DataLoadResult:
 
 @dataclass
 class OffsetResult:
-    """表示偏移量估计与修正的结果。
-
-    `v_offset` 和 `v_noise` 对应当前以电压偏移修正为主的流程，
-    `i_offset` 预留给旧的电流/电压联合 offset 修正路径。
-    """
+    """表示 offset 估计与修正结果。"""
 
     status: ResultStatus = ResultStatus.NOT_RUN
     v_offset: float | None = None
@@ -76,7 +69,7 @@ class ClassificationResult:
 
 @dataclass
 class VgResult:
-    """表示与 gap voltage 相关量的提取或估计结果。"""
+    """表示 gap voltage 提取结果。"""
 
     status: ResultStatus = ResultStatus.NOT_RUN
     vg: float | None = None
@@ -85,11 +78,7 @@ class VgResult:
 
 @dataclass
 class IcResult:
-    """表示临界电流提取结果。
-
-    `ic_fitp` 和 `ic_fitm` 对应当前的 `Ic_fitp/Ic_fitm`，
-    `ic_listp` 和 `ic_listm` 预留给 `JJs` 等多结场景。
-    """
+    """表示临界电流提取结果。"""
 
     status: ResultStatus = ResultStatus.NOT_RUN
     ic_fitp: float | None = None
@@ -102,7 +91,7 @@ class IcResult:
 
 @dataclass
 class ResistanceFitResult:
-    """表示正常态电阻拟合及截距提取结果。"""
+    """表示正常态电阻及截距拟合结果。"""
 
     status: ResultStatus = ResultStatus.NOT_RUN
     r_fitp: float | None = None
@@ -114,7 +103,7 @@ class ResistanceFitResult:
 
 @dataclass
 class RsgResult:
-    """表示适用曲线类型下的亚能隙电阻提取结果。"""
+    """表示亚能隙电阻提取结果。"""
 
     status: ResultStatus = ResultStatus.NOT_RUN
     v_sg: float | None = None
@@ -129,7 +118,7 @@ class RsgResult:
 
 @dataclass
 class IcSpreadResult:
-    """表示结阵 Ic spread 分析结果，主要用于 `JJa` 类型曲线。"""
+    """表示结阵 Ic spread 分析结果。"""
 
     status: ResultStatus = ResultStatus.NOT_RUN
     ic_array: np.ndarray | None = None
@@ -142,11 +131,7 @@ class IcSpreadResult:
 
 @dataclass
 class IVAnalysisResults:
-    """表示一次完整 IV 分析流程的结构化结果总包。
-
-    这个对象的目标，是逐步替代散挂在 `self.xxx` 上的各类结果字段，
-    把中间结果和最终分析结果统一收口到一个稳定的数据结构中。
-    """
+    """表示一次完整 IV 分析流程的结构化结果总包。"""
 
     load: DataLoadResult = field(default_factory=DataLoadResult)
     offset: OffsetResult = field(default_factory=OffsetResult)
@@ -161,12 +146,7 @@ class IVAnalysisResults:
 
 @dataclass
 class PipelineConfig:
-    """表示一次 pipeline 运行所需的全部输入参数。
-
-    设计原则很简单：只要这些参数中的任意一个发生变化，
-    就重新跑整条 pipeline，而不是在 `IVDataProcess` 内部维护
-    复杂的局部失效与重算规则。
-    """
+    """表示一次分析流程运行所需的全部输入参数。"""
 
     data_type: str = "IV"
     i_unit: str = "A"
@@ -180,12 +160,3 @@ class PipelineConfig:
     curve_type_override: str | None = None
     run_rsg: bool = True
     run_ic_spread: bool = True
-
-
-@dataclass
-class PipelineRunResult:
-    """表示一次 pipeline 执行后的顶层输出。"""
-
-    file_path: str
-    config: PipelineConfig
-    results: IVAnalysisResults

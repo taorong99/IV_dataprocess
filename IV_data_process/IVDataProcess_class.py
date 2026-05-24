@@ -290,9 +290,7 @@ class IVDataProcess:
         self.config = active_config
         self._sync_attrs_from_config(active_config)
 
-        run_result = run_structured_pipeline(self.file_path, active_config)
-        self.results = run_result.results
-        self.config = run_result.config
+        self.results = run_structured_pipeline(self.file_path, active_config)
         self._sync_attrs_from_config(self.config)
 
     def file_read(self):

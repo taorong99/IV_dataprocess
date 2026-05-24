@@ -8,7 +8,6 @@ from IV_data_process.core import (
     IVSegment,
     OffsetResult,
     PipelineConfig,
-    PipelineRunResult,
     ResultIssue,
     ResultStatus,
     SegmentResult,
@@ -31,7 +30,6 @@ from .result_adapters import (
 
 def _build_segment_result(segms: list[dict] | None) -> SegmentResult:
     """把旧的分段字典列表转换为结构化分段结果对象。"""
-
     if not segms:
         return SegmentResult(
             status=ResultStatus.INSUFFICIENT_DATA,
@@ -52,7 +50,6 @@ def _build_segment_result(segms: list[dict] | None) -> SegmentResult:
 
 def _correct_v_sign(i_data: np.ndarray, v_data: np.ndarray) -> np.ndarray:
     """复用旧流程中的 Vdata_correct 规则。"""
-
     v_new = v_data.copy()
     if np.any(i_data > 0) and np.any(i_data < 0):
         if np.mean(v_new[i_data > 0]) < 0 or np.mean(v_new[i_data < 0]) > 0:
@@ -60,9 +57,8 @@ def _correct_v_sign(i_data: np.ndarray, v_data: np.ndarray) -> np.ndarray:
     return v_new
 
 
-def run_pipeline(file_path: str, config: PipelineConfig) -> PipelineRunResult:
-    """执行一条完整的 IV 数据分析 pipeline 并返回结构化结果。"""
-
+def run_pipeline(file_path: str, config: PipelineConfig) -> IVAnalysisResults:
+    """执行一条完整的 IV 数据分析流程，并直接返回结构化结果。"""
     results = IVAnalysisResults()
 
     i_data, v_data, i_raw, v_raw, data_sep = read_iv_file(
@@ -155,8 +151,4 @@ def run_pipeline(file_path: str, config: PipelineConfig) -> PipelineRunResult:
     if not config.run_ic_spread:
         results.ic_spread.status = ResultStatus.SKIPPED
 
-    return PipelineRunResult(
-        file_path=file_path,
-        config=config,
-        results=results,
-    )
+    return results
