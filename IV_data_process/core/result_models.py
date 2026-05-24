@@ -13,6 +13,8 @@ class DataLoadResult:
 
     这个对象对应当前散挂的：
     `I_data`、`V_data`、`I_raw`、`V_raw` 和 `data_sep`。
+    其中 `i_offset_removed` / `v_offset_removed` 用于标记当前工作数据
+    是否已经完成相应维度的 offset 修正。
     """
 
     status: ResultStatus = ResultStatus.NOT_RUN
@@ -21,6 +23,8 @@ class DataLoadResult:
     i_raw: np.ndarray | None = None
     v_raw: np.ndarray | None = None
     data_sep: str | None = None
+    i_offset_removed: bool = False
+    v_offset_removed: bool = False
     issue: ResultIssue | None = None
 
 

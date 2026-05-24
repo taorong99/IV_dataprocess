@@ -79,6 +79,8 @@ def run_pipeline(file_path: str, config: PipelineConfig) -> PipelineRunResult:
         i_raw=i_raw,
         v_raw=v_raw,
         data_sep=data_sep,
+        i_offset_removed=False,
+        v_offset_removed=False,
     )
 
     v_data_new, v_offset, v_noise = remove_V_offset_func(i_data, v_data)
@@ -88,6 +90,8 @@ def run_pipeline(file_path: str, config: PipelineConfig) -> PipelineRunResult:
         v_noise=v_noise,
     )
     v_data = _correct_v_sign(i_data, v_data_new)
+    results.load.v_data = v_data
+    results.load.v_offset_removed = True
 
     segms = IVdata_split_4_segments_func(i_data, v_data)
     results.segments = _build_segment_result(segms)
