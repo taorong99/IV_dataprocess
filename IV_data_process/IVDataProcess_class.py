@@ -20,7 +20,6 @@ from IV_data_process.core import (
     IssueCode,
     OffsetResult,
     PipelineConfig,
-    PipelineRunResult,
     ResultIssue,
     ResultStatus,
     SegmentResult,
@@ -54,52 +53,13 @@ class IVDataProcess:
     """
     IV数据处理类, 用于处理IV曲线数据, 包括读取数据, 去除V_offset, 判断IV曲线类型, 获取Ic, 拟合R等功能.
 
-    Attributes:
-        file_path(str): data文件路径. 路径的斜杠必须使用"/".
-        data_type(str): 数据类型, 可选IV或VI. 分别代表两列数据是电流电压还是电压电流.
-        I_unit(str): 电流单位, 默认为A.
-        V_unit(str): 电压单位, 默认为V.
-        data_sep(str): IV数据分隔符,
-        V_g(float): 结的gap电压, 默认为2.8e-3V.
-        filename(str): 文件名.
-        V_offset(float): V_offset值, 默认为0.0. V_offset值是指电压数据中的偏移值.
-        fit_result(np.ndarray): 拟合结果数组, 长度为6. 依次是Ic_1, Ic_2, R_fitp, R_fitm, Vintcp_p, Vintcp_m.
-        I_data(np.ndarray): 处理后的电流数据.
-        V_data(np.ndarray): 处理后的电压数据.
-        I_raw(np.ndarray): 原始电流数据.
-        V_raw(np.ndarray): 原始电压数据.
-        curve_type(str): IV曲线的类型, 可选R, JJu, JJo, JJa.
-        Ic_fitp(float): 正向临界电流.
-        Ic_fitm(float): 负向临界电流.
-        R_fitp(float): 正向拟合电阻.
-        R_fitm(float): 负向拟合电阻.
-        Vintcp_p(float): 正向R拟合后在V轴的截距.
-        Vintcp_m(float): 负向R拟合后在V轴的截距.
-        segms(list[dict, dict, dict, dict]): 四段IV曲线的字典. 字典的key是'I'和'V', value是对应的电流和电压数据.
-        V_sg(float): subgap电压, 默认为2.0e-3V.
-        Rsg_p(float): 正向subgap电阻.
-        Rsg_m(float): 负向subgap电阻.
-        Rsg_result(tuple): Rsg_p, V1_p, V2_p, Rsg_m, V1_m, V2_m.
-        num_JJ(int): IV曲线中的结的个数.
-        Vg_optimal(float): JJa数据优化后的gap电压.
-        Ic_array(np.ndarray): Ic_spread计算时的Ic数组, 即Ic的可能取值.
-        JJ_counts(np.ndarray): Ic_spread计算时的JJ_counts数组, 即每个Ic对应的JJ数.
-        n_convolve(int): 对R_diff进行平滑处理时的卷积核大小, 默认为1.
+    当前类同时承担两类职责：
 
-    Methods:
-        file_read(): 根据file_path读取数据文件, 得到self.I, self.V两个数组(量纲为A, V), 同时还会保存原始数据在self.I_raw, self.V_raw的两个数组中.
-        IV_unit_convert(): 将原始数据转换为指定单位的数据.
-        get_separator(): 从文件中读取中间一行数据, 并根据这行数据自动判断分隔符.
-        remove_V_offset(): 获取V_offset值, 并将V_data减去offset.
-        curve_classifier(): 判断IV曲线的类型, 并返回.
-        get_Ic(): 获取Ic_fitp和Ic_fitm, 即正向和负向的临界电流.
-        fit_R(): 对IV曲线进行R拟合, 得到Rp和Rm.
-        get_Rsg(): 根据JJu类型曲线的回滞段, 得到subgap电阻的Rsg_p和Rsg_m, 以及插值的V1, V2.
-        get_Ic_spread(): 计算Ic_spread, 只会对JJa曲线进行计算.
-        IVdata_split_4_segments(): 将数组 I_data和V_data 分成四段: 上升段、下降到零段、下降段、上升到零段.
-        Vdata_correct(): 矫正V_data的正负号.
-        plot_IV(): 画IV曲线图, 根据I_data和V_data而不是I_raw和V_raw. 画图时会根据IV曲线的类型, 临界电流, R拟合结果, V_g等信息进行标注. 画图时会自动调整电流和电压的单位, 使得数值不会太大或太小.
-        plot_Ic_spread(): 画Ic_spread图, 只对JJa曲线有效.
+    1. 保存输入配置与工作数据，例如 `file_path`、`I_data`、`V_data`
+    2. 通过 `self.results` 承载结构化分析结果
+
+    分析结果不再散挂在 `self.xxx` 上，而是统一收口到
+    `IVAnalysisResults` 中。
     """
 
     ALLOWED_DATA_TYPE = ["IV", "VI"]
@@ -136,6 +96,70 @@ class IVDataProcess:
             for segment in self.results.segments.segments
         ]
 
+    def _ensure_segments(self) -> list[dict]:
+        """确保结构化分段结果已就绪，并返回旧格式分段供底层函数复用。"""
+
+        segms = self._result_segments_to_legacy()
+        if segms:
+            return segms
+
+        self.IVdata_split_4_segments(self.I_data, self.V_data)
+        return self._result_segments_to_legacy()
+
+    def _get_curve_type(self) -> str | None:
+        """从结构化结果中读取当前曲线类型。"""
+
+        return self.results.classification.curve_type
+
+    def _ensure_curve_type(self) -> str:
+        """确保曲线类型已经完成一次分类，并返回有效类型。"""
+
+        if self.results.classification.status is ResultStatus.NOT_RUN:
+            self.curve_classifier()
+
+        curve_type = self.results.classification.curve_type
+        if curve_type is not None:
+            return curve_type
+
+        raise RuntimeError("曲线类型尚不可用，请检查 self.results.classification。")
+
+    def _build_fit_result_array(self) -> np.ndarray:
+        """从结构化结果构造旧绘图函数所需的六元拟合数组。"""
+
+        return np.array(
+            [
+                self.results.ic.ic_fitp if self.results.ic.ic_fitp is not None else 0.0,
+                self.results.ic.ic_fitm if self.results.ic.ic_fitm is not None else 0.0,
+                self.results.resistance.r_fitp
+                if self.results.resistance.r_fitp is not None
+                else 0.0,
+                self.results.resistance.r_fitm
+                if self.results.resistance.r_fitm is not None
+                else 0.0,
+                self.results.resistance.vintcp_p
+                if self.results.resistance.vintcp_p is not None
+                else 0.0,
+                self.results.resistance.vintcp_m
+                if self.results.resistance.vintcp_m is not None
+                else 0.0,
+            ]
+        )
+
+    def _get_num_jj(self) -> int | None:
+        """从结构化结果中读取结数量，并保留旧流程需要的默认语义。"""
+
+        if self.results.ic_spread.num_jj is not None:
+            return self.results.ic_spread.num_jj
+
+        curve_type = self._get_curve_type()
+        if curve_type is None:
+            return None
+        if curve_type == "R":
+            return 0
+        if curve_type == "JJs":
+            return None
+        return 1
+
     def __init__(
         self,
         file_path: str,
@@ -166,7 +190,6 @@ class IVDataProcess:
         self.V_sg = V_sg
         self.filename = os.path.basename(file_path)
         self.V_offset = 0.0
-        self.fit_result = np.array([None, None, None, None, None, None])
         self.config = PipelineConfig(
             data_type=data_type,
             i_unit=I_unit,
@@ -189,7 +212,7 @@ class IVDataProcess:
         self.V_sg = config.v_sg
         self.n_convolve = config.n_convolve
 
-    def run_pipeline(self, config: PipelineConfig = None) -> PipelineRunResult:
+    def run_pipeline(self, config: PipelineConfig = None) -> None:
         """执行一轮完整分析，并将配置与结果收口到当前对象。"""
 
         active_config = config or self.config
@@ -290,13 +313,9 @@ class IVDataProcess:
             I_offset(float): I_offset值.
             V_offset(float): V_offset值.
         """
-        if not hasattr(self, 'curve_type'):
-            self.curve_classifier()
-        segms = self._result_segments_to_legacy()
-        if not segms:
-            self.IVdata_split_4_segments(self.I_data, self.V_data)
-            segms = self._result_segments_to_legacy()
-        if self.curve_type == 'JJa' or self.curve_type == 'JJu':
+        curve_type = self._ensure_curve_type()
+        segms = self._ensure_segments()
+        if curve_type == 'JJa' or curve_type == 'JJu':
             I_calarray = np.concatenate([segms[1]['I'], segms[3]['I']])
             V_calarray = np.concatenate([segms[1]['V'], segms[3]['V']])
             print(len(I_calarray[I_calarray > 0]), len(I_calarray[I_calarray < 0]))
@@ -411,43 +430,38 @@ class IVDataProcess:
         print(f'V_offset/I_offset: {V_offset/I_offset}')
         self.IVdata_split_4_segments(self.I_data, self.V_data)
 
-    def curve_classifier(self) -> str:
+    def curve_classifier(self) -> str | None:
         """
         判断IV曲线的类型, 并返回.
         """
-        segms = getattr(self, 'segms', None)
+        segms = self._result_segments_to_legacy() or None
         result = run_classification(
             self.I_data,
             self.V_data,
             self.V_g,
             segms=segms,
+            curve_type_override=self.config.curve_type_override,
         )
         self.results.classification = result
-        curve_type = result.curve_type or getattr(self, 'curve_type', None) or 'R'
-        self.curve_type = curve_type
-        return curve_type
+        return result.curve_type
 
     def get_Vg(self) -> float:
         """
         根据正向扫描的回滞段得到Vg值.
         """
-        segms = self._result_segments_to_legacy()
-        if not segms:
-            self.IVdata_split_4_segments(self.I_data, self.V_data)
-            segms = self._result_segments_to_legacy()
-        result = run_vg_analysis(self.curve_type, segms)
+        curve_type = self._ensure_curve_type()
+        segms = self._ensure_segments()
+        result = run_vg_analysis(curve_type, segms)
         self.results.vg = result
         return result.vg if result.vg is not None else 0.0
 
     def get_Ic(self, Ic_ests: list = [None, None]) -> tuple[float, float]:
 
         n_convolve = getattr(self, 'n_convolve', 1)
-        segms = self._result_segments_to_legacy()
-        if not segms:
-            self.IVdata_split_4_segments(self.I_data, self.V_data)
-            segms = self._result_segments_to_legacy()
+        curve_type = self._ensure_curve_type()
+        segms = self._ensure_segments()
         result = run_ic_analysis(
-            self.curve_type,
+            curve_type,
             self.I_data,
             self.V_data,
             n_convolve,
@@ -459,120 +473,83 @@ class IVDataProcess:
         Ic_fitp = result.ic_fitp if result.ic_fitp is not None else 0.0
         Ic_fitm = result.ic_fitm if result.ic_fitm is not None else 0.0
 
-        self.Ic_fitp, self.Ic_fitm = (Ic_fitp, Ic_fitm)
-        self.fit_result[0], self.fit_result[1] = (Ic_fitp, Ic_fitm)
-        if self.curve_type == 'JJs':
+        if curve_type == 'JJs':
             self.get_Ic_list(Ic_fitp, Ic_fitm)
         return (Ic_fitp, Ic_fitm)
 
     def get_Ic_list(
         self, Ic_fitp: float, Ic_fitm: float, Ic_interval: float = 5e-05
     ) -> list:
+        curve_type = self._ensure_curve_type()
         result = run_ic_list_analysis(
-            self.curve_type,
-            self._result_segments_to_legacy(),
+            curve_type,
+            self._ensure_segments(),
             Ic_fitp,
             Ic_fitm,
             Ic_interval,
         )
         self.results.ic = result
-        p_list = result.ic_listp
-        m_list = result.ic_listm
-        self.Ic_listp = p_list
-        self.Ic_listm = m_list
-        return [p_list, m_list]
+        return [result.ic_listp, result.ic_listm]
 
     def fit_R(self) -> tuple[float, float, float, float]:
-        Ic_listp = getattr(self, 'Ic_listp', None)
-        Ic_listm = getattr(self, 'Ic_listm', None)
-        num_JJ = getattr(self, 'num_JJ', None)
-        if self.curve_type == 'JJs' and (
-            Ic_listp is None or Ic_listm is None or num_JJ is None
-        ):
-            self.get_Ic_list(self.Ic_fitp, self.Ic_fitm)
-            Ic_listp = self.Ic_listp
-            Ic_listm = self.Ic_listm
-        if self.curve_type == 'JJa' and num_JJ is None:
+        curve_type = self._ensure_curve_type()
+        if self.results.ic.status is ResultStatus.NOT_RUN:
+            self.get_Ic(Ic_ests=getattr(self.config, "ic_ests", [None, None]))
+
+        ic_fitp = self.results.ic.ic_fitp if self.results.ic.ic_fitp is not None else 0.0
+        ic_fitm = self.results.ic.ic_fitm if self.results.ic.ic_fitm is not None else 0.0
+        ic_listp = self.results.ic.ic_listp or None
+        ic_listm = self.results.ic.ic_listm or None
+        num_jj = self._get_num_jj()
+
+        if curve_type == 'JJs' and (not ic_listp or not ic_listm):
+            self.get_Ic_list(ic_fitp, ic_fitm)
+            ic_listp = self.results.ic.ic_listp or None
+            ic_listm = self.results.ic.ic_listm or None
+
+        if curve_type == 'JJa' and self.results.ic_spread.status is ResultStatus.NOT_RUN:
             self.get_Ic_spread()
-            print(self.num_JJ)
-            num_JJ = self.num_JJ
+            num_jj = self._get_num_jj()
 
         result = run_resistance_fit(
-            self.curve_type,
+            curve_type,
             self.I_data,
             self.V_data,
             self.V_g,
-            ic_fitp=self.Ic_fitp,
-            ic_fitm=self.Ic_fitm,
-            ic_listp=Ic_listp,
-            ic_listm=Ic_listm,
-            num_jj=num_JJ if num_JJ is not None else 1,
+            ic_fitp=ic_fitp,
+            ic_fitm=ic_fitm,
+            ic_listp=ic_listp,
+            ic_listm=ic_listm,
+            num_jj=num_jj if num_jj is not None else 1,
         )
         self.results.resistance = result
         R_fitp = result.r_fitp if result.r_fitp is not None else 0.0
         R_fitm = result.r_fitm if result.r_fitm is not None else 0.0
         Vintcp_p = result.vintcp_p if result.vintcp_p is not None else 0.0
         Vintcp_m = result.vintcp_m if result.vintcp_m is not None else 0.0
-        (
-            self.fit_result[2],
-            self.fit_result[3],
-            self.fit_result[4],
-            self.fit_result[5],
-        ) = (R_fitp, R_fitm, Vintcp_p, Vintcp_m)
-        self.R_fitp, self.R_fitm, self.Vintcp_p, self.Vintcp_m = (
-            R_fitp,
-            R_fitm,
-            Vintcp_p,
-            Vintcp_m,
-        )
         return (R_fitp, R_fitm, Vintcp_p, Vintcp_m)
 
-    def get_Rsg(self) -> tuple[float, float, float, float, float, float]:
-        """
-        Returns:
-            tuple (float, float, float, float, float, float):
-            Rsg_p, V1_p, V2_p, Rsg_m, V1_m, V2_m.
-            分别是正负向的subgap电阻和选取电压点的值.
-        """
-        segms = self._result_segments_to_legacy()
-        if not segms:
-            self.IVdata_split_4_segments(self.I_data, self.V_data)
-            segms = self._result_segments_to_legacy()
-        result = run_rsg_analysis(self.curve_type, segms, self.V_sg)
+    def get_Rsg(self) -> None:
+        """计算并更新结构化 Rsg 结果。"""
+
+        curve_type = self._ensure_curve_type()
+        segms = self._ensure_segments()
+        result = run_rsg_analysis(curve_type, segms, self.V_sg)
         self.results.rsg = result
-        if result.status is ResultStatus.OK:
-            self.Rsg_p, self.Rsg_m = (result.rsg_p, result.rsg_m)
-            self.Rsg_result = (
-                result.rsg_p,
-                result.v1_p,
-                result.v2_p,
-                result.rsg_m,
-                result.v1_m,
-                result.v2_m,
-            )
-        else:
-            self.Rsg_result = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-        return self.Rsg_result
+        return None
 
     def get_Ic_spread(
         self, sigma: float = 0.02, print_info: bool = False
     ) -> tuple[np.ndarray, list, float]:
-        segms = self._result_segments_to_legacy()
+        curve_type = self._ensure_curve_type()
+        segms = self._ensure_segments()
         result = run_ic_spread_analysis(
-            self.curve_type, segms, self.V_g, sigma, print_info
+            curve_type, segms, self.V_g, sigma, print_info
         )
         self.results.ic_spread = result
         Ic_array = result.ic_array if result.ic_array is not None else np.array([])
         counts = result.jj_counts
         Vg_optimal = result.vg_optimal if result.vg_optimal is not None else self.V_g
-        if result.num_jj is not None:
-            num_JJ = result.num_jj
-        else:
-            num_JJ = 0 if self.curve_type == 'R' else 1
-        self.Vg_optimal = Vg_optimal
-        self.JJ_counts = counts
-        self.num_JJ = num_JJ
-        self.Ic_array = Ic_array
         return (Ic_array, counts, Vg_optimal)
 
     def IVdata_split_4_segments(
@@ -603,7 +580,7 @@ class IVDataProcess:
             self.V_data = -self.V_data
             if self.results.load.status is ResultStatus.OK:
                 self.results.load.v_data = self.V_data
-            if hasattr(self, 'I_segms'):
+            if self.results.segments.status is ResultStatus.OK:
                 self.IVdata_split_4_segments(self.I_data, self.V_data)
             print("The sign of V_data is corrected.")
 
@@ -615,16 +592,20 @@ class IVDataProcess:
             linestyle(str): 画图的线型, 默认为None, 即JJo和R是数据点, JJu是实线.
             save_fig(bool): 是否保存图片, 默认为False.
         """
-        Rsg_p = getattr(self, 'Rsg_p', None)
-        Rsg_m = getattr(self, 'Rsg_m', None)
-        Vg_optimal = getattr(self, 'Vg_optimal', None)
-        num_JJ = getattr(self, 'num_JJ', None)
+        curve_type = self._ensure_curve_type()
+        if curve_type == 'JJa' and self.results.ic_spread.status is ResultStatus.NOT_RUN:
+            self.get_Ic_spread()
+
+        Rsg_p = self.results.rsg.rsg_p
+        Rsg_m = self.results.rsg.rsg_m
+        Vg_optimal = self.results.ic_spread.vg_optimal
+        num_JJ = self._get_num_jj()
 
         plot_IV_func(
             self.I_data,
             self.V_data,
-            self.fit_result,
-            self.curve_type,
+            self._build_fit_result_array(),
+            curve_type,
             self.V_g,
             self.filename,
             self.file_path,
@@ -638,36 +619,38 @@ class IVDataProcess:
         return None
 
     def plot_Ic_spread(self, save_fig: bool = False):
-        if self.curve_type not in ['JJa', 'JJs']:
+        curve_type = self._ensure_curve_type()
+        if curve_type not in ['JJa', 'JJs']:
             return None
-        if self.curve_type == 'JJs':
+        if curve_type == 'JJs':
             self.plot_Ic_spread_JJs(save_fig=save_fig)
             return None
 
-        if not hasattr(self, 'Vg_optimal'):
+        if self.results.ic_spread.status is ResultStatus.NOT_RUN:
             self.get_Ic_spread()
 
         plot_Ic_spread_func(
-            self.Ic_array,
-            self.JJ_counts,
-            self.Vg_optimal,
-            self.num_JJ,
+            self.results.ic_spread.ic_array,
+            self.results.ic_spread.jj_counts,
+            self.results.ic_spread.vg_optimal,
+            self._get_num_jj(),
             self.filename,
             self.file_path,
             save_fig,
         )
 
     def plot_Ic_spread_JJs(self, save_fig: bool = False):
-        if self.curve_type != 'JJs':
+        curve_type = self._ensure_curve_type()
+        if curve_type != 'JJs':
             return None
-        if not hasattr(self, 'Ic_listp') or not hasattr(self, 'Ic_listm'):
+        if not self.results.ic.ic_listp or not self.results.ic.ic_listm:
             self.get_Ic()
 
         plot_Ic_spread_JJs_func(
             self.I_data,
             self.V_data,
-            self.Ic_listp,
-            self.Ic_listm,
+            self.results.ic.ic_listp,
+            self.results.ic.ic_listm,
             self.filename,
             self.file_path,
             save_fig,
