@@ -9,6 +9,8 @@ config_input_tab.json
 *.zip
 *.rar
 
+/docs/历史辅助文档-存档
+
 
 # web相关
 /application/web/static/inputs
