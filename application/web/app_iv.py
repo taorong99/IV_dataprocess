@@ -15,9 +15,12 @@ from pathlib import Path
 from datetime import datetime
 import urllib.parse
 
+# 应用目录锚点：所有 Web 端自有文件夹都基于 app_iv.py 所在目录，
+# 不再依赖启动 python 时的当前工作目录。
+APP_DIR = Path(__file__).resolve().parent
+
 # 导入IV拟合函数
-current_dir = Path(__file__).parent
-data_process_dir = current_dir / "data_process"
+data_process_dir = APP_DIR / "data_process"
 if str(data_process_dir) not in sys.path:
     sys.path.insert(0, str(data_process_dir))
 
@@ -62,13 +65,17 @@ def custom_secure_filename(filename):
         
     return filename
 
-app = Flask(__name__)
+app = Flask(
+    __name__,
+    static_folder=str(APP_DIR / "static"),
+    template_folder=str(APP_DIR / "templates"),
+)
 
 # 配置路径
-BASE_FOLDER = "static"
+BASE_FOLDER = str(APP_DIR / "static")
 INPUTS_FOLDER = os.path.join(BASE_FOLDER, "inputs")
 RESULTS_FOLDER = os.path.join(BASE_FOLDER, "results")
-LOGS_FOLDER = "logs"
+LOGS_FOLDER = str(APP_DIR / "logs")
 DEFAULT_USER = "默认用户"
 upload_progress = {}
 
