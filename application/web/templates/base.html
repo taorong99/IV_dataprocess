@@ -402,17 +402,17 @@
     
     <!-- 应用JavaScript文件（按依赖顺序加载） -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
-    <script src="/static/js/utils.js"></script>
-    <script src="/static/js/api.js"></script>
-    <script src="/static/js/local-storage-manager.js"></script>
-    <script src="/static/js/iv-chart-cache-manager.js"></script>
-    <script src="/static/js/iv-echarts-manager.js"></script>
-    <script src="/static/js/dataset-manager.js"></script>
-    <script src="/static/js/upload.js"></script>
-    <script src="/static/js/download.js"></script>
-    <script src="/static/js/image-viewer.js"></script>
-    <script src="/static/js/ui-handlers.js"></script>
-    <script src="/static/js/main.js"></script>
+    <script src="{{ static_url('js/utils.js') }}"></script>
+    <script src="{{ static_url('js/api.js') }}"></script>
+    <script src="{{ static_url('js/local-storage-manager.js') }}"></script>
+    <script src="{{ static_url('js/iv-chart-cache-manager.js') }}"></script>
+    <script src="{{ static_url('js/iv-echarts-manager.js') }}"></script>
+    <script src="{{ static_url('js/dataset-manager.js') }}"></script>
+    <script src="{{ static_url('js/upload.js') }}"></script>
+    <script src="{{ static_url('js/download.js') }}"></script>
+    <script src="{{ static_url('js/image-viewer.js') }}"></script>
+    <script src="{{ static_url('js/ui-handlers.js') }}"></script>
+    <script src="{{ static_url('js/main.js') }}"></script>
   {% endblock %}
   
   <!-- 备案信息页脚 -->

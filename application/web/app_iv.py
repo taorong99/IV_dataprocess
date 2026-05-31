@@ -9,7 +9,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pandas as pd
-from flask import Flask, request, jsonify, render_template, send_file
+from flask import Flask, request, jsonify, render_template, send_file, url_for
 from werkzeug.utils import secure_filename
 import sys
 from pathlib import Path
@@ -79,12 +79,33 @@ RESULTS_FOLDER = os.path.join(BASE_FOLDER, "results")
 LOGS_FOLDER = str(APP_DIR / "logs")
 DEFAULT_USER = "默认用户"
 DATASET_META_FILENAME = ".datasets_meta.json"
+STATIC_JS_CACHE_MAX_AGE = 31536000  # 1年；JS URL 带版本号后可以安全使用长缓存
 upload_progress = {}
 
 # 创建必要的文件夹
 os.makedirs(INPUTS_FOLDER, exist_ok=True)
 os.makedirs(RESULTS_FOLDER, exist_ok=True)
 os.makedirs(LOGS_FOLDER, exist_ok=True)
+
+def _static_file_version(filename):
+    """返回静态文件的修改时间版本号，用于让浏览器在文件更新后请求新 URL。"""
+    file_path = APP_DIR / "static" / filename
+    try:
+        return str(file_path.stat().st_mtime_ns)
+    except OSError:
+        return None
+
+@app.context_processor
+def inject_static_url():
+    """向模板注入带版本号的本地静态文件 URL 生成函数。"""
+    def static_url(filename):
+        url = url_for("static", filename=filename)
+        version = _static_file_version(filename)
+        if not version:
+            return url
+        return f"{url}?v={version}"
+
+    return {"static_url": static_url}
 
 # 配置日志
 def setup_logger():
@@ -985,12 +1006,11 @@ def log_request_info():
 def apply_caching_headers(response):
     """
     配置 CDN 以及客户端静态文件强缓存。
-    对本地JS文件施加 1天 (86400秒) 的缓存时间。
-    考虑到JS可能没有带版本号，这里去除了 immutable，
-    确保有更新时用户可以通过简单的刷新手段获取最新的脚本。
+    本地 JS 在模板中通过 static_url() 带上文件修改时间版本号，
+    因此内容更新后 URL 会变化，可以对每个版本使用 1 年强缓存。
     """
     if request.path.startswith('/static/js/') and request.path.endswith('.js'):
-        response.headers['Cache-Control'] = 'public, max-age=86400'
+        response.headers['Cache-Control'] = f'public, max-age={STATIC_JS_CACHE_MAX_AGE}, immutable'
     return response
 
 @app.errorhandler(404)
