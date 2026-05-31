@@ -6,6 +6,8 @@
 // 防缓存URL函数
 function addCacheBustingParam(url) {
   if (!url) return url;
+  // 已经带有版本号的资源由后端 mtime 控制刷新，保留原 URL 才能命中缓存。
+  if (/[?&]v=/.test(url)) return url;
   const baseUrl = url.split('?')[0];
   const timestamp = Date.now();
   return `${baseUrl}?_=${timestamp}`;

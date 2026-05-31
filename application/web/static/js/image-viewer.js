@@ -135,7 +135,7 @@ function downloadModalImage() {
     return;
   }
   
-  const imageUrl = modalImage.src.split('?')[0]; // 去掉查询参数
+  const imageUrl = modalImage.src;
   const fileName = imageUrl.split('/').pop().split('?')[0] || 'image.png';
   
   const link = document.createElement('a');
@@ -182,12 +182,11 @@ function setupImageClickEvents() {
       e.preventDefault();
       e.stopPropagation();
       
-      // 获取对应的原图URL（去掉缩略图的查询参数，使用原始图片）
+      // 缩略图地址已经是后端生成的版本化原图 URL，保留 query 才能正确控制缓存。
       const thumbSrc = e.target.src;
-      const originalSrc = thumbSrc.split('?')[0]; // 去掉防缓存参数
       const fileName = e.target.alt || 'image.png';
       
-      showImageInModal(originalSrc, fileName);
+      showImageInModal(thumbSrc, fileName);
     }
   });
   

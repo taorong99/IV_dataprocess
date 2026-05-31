@@ -80,6 +80,7 @@ LOGS_FOLDER = str(APP_DIR / "logs")
 DEFAULT_USER = "默认用户"
 DATASET_META_FILENAME = ".datasets_meta.json"
 STATIC_JS_CACHE_MAX_AGE = 31536000  # 1年；JS URL 带版本号后可以安全使用长缓存
+RESULT_FILE_CACHE_MAX_AGE = 7 * 24 * 60 * 60  # 7天；结果文件用 mtime 版本号控制更新
 upload_progress = {}
 
 # 创建必要的文件夹
@@ -87,13 +88,38 @@ os.makedirs(INPUTS_FOLDER, exist_ok=True)
 os.makedirs(RESULTS_FOLDER, exist_ok=True)
 os.makedirs(LOGS_FOLDER, exist_ok=True)
 
-def _static_file_version(filename):
-    """返回静态文件的修改时间版本号，用于让浏览器在文件更新后请求新 URL。"""
-    file_path = APP_DIR / "static" / filename
+def _file_mtime_version(file_path):
+    """返回文件修改时间版本号，用于让浏览器在文件更新后请求新 URL。"""
     try:
-        return str(file_path.stat().st_mtime_ns)
+        return str(Path(file_path).stat().st_mtime_ns)
     except OSError:
         return None
+
+def _static_file_version(filename):
+    """返回静态文件的修改时间版本号。"""
+    return _file_mtime_version(APP_DIR / "static" / filename)
+
+def _result_file_url(username, dataset, filename):
+    """生成带 mtime 版本号的结果文件 URL。"""
+    encoded_username = urllib.parse.quote(username, safe='')
+    encoded_dataset = urllib.parse.quote(dataset, safe='')
+    encoded_filename = urllib.parse.quote(filename, safe='')
+    url = f"/static/results/{encoded_username}/{encoded_dataset}/{encoded_filename}"
+
+    file_path = os.path.join(RESULTS_FOLDER, username, dataset, filename)
+    version = _file_mtime_version(file_path)
+    if not version:
+        return url
+    return f"{url}?v={version}"
+
+def _related_json_filename(image_filename):
+    """返回 PNG 图对应的 ECharts JSON 文件名，没有对应关系时返回 None。"""
+    lower_name = image_filename.lower()
+    if lower_name.endswith("_fit.png"):
+        return image_filename[:-len("_fit.png")] + "_fit.json"
+    if lower_name.endswith("_ic_spread.png"):
+        return image_filename[:-len("_Ic_spread.png")] + "_Ic_spread.json"
+    return None
 
 @app.context_processor
 def inject_static_url():
@@ -691,13 +717,7 @@ def process_files():
                 img_urls = []
                 json_urls = []
                 for gen_filename in generated_files:
-                    # 对数据集名称和文件名进行URL编码
-                    encoded_batchname = urllib.parse.quote(batchname, safe='')
-                    encoded_gen_filename = urllib.parse.quote(gen_filename, safe='')
-                    rel_path = os.path.join("static", "results", username, encoded_batchname, encoded_gen_filename).replace("\\", "/")
-                    
-                    # 添加时间戳防止缓存
-                    file_url = f"/{rel_path}?_={timestamp}"
+                    file_url = _result_file_url(username, batchname, gen_filename)
                     if gen_filename.endswith('.json'):
                         json_urls.append(file_url)
                     else:
@@ -826,9 +846,6 @@ def history():
     user_result_folder = os.path.join(RESULTS_FOLDER, username)
     history_data = {}
     
-    # 获取当前时间戳
-    timestamp = int(time.time())
-    
     if os.path.exists(user_result_folder):
         for batch in os.listdir(user_result_folder):
             # 跳过已删除的数据集（以_deleted_开头）
@@ -841,28 +858,29 @@ def history():
             
             files = []
             summary_table = None
+            json_files = {}
             
             for f in os.listdir(batch_folder):
                 if f.lower().endswith(".png"):
-                    # 对数据集名称进行URL编码（用于URL路径）
-                    encoded_batch = urllib.parse.quote(batch, safe='')
-                    
-                    # 对文件名进行URL编码
-                    encoded_filename = urllib.parse.quote(f, safe='')
-                    
-                    # 构建URL - 确保路径正确
-                    file_url = f"/static/results/{username}/{encoded_batch}/{encoded_filename}?_={timestamp}"
+                    file_url = _result_file_url(username, batch, f)
                     
                     if f.lower() == "summary_table.png":
                         summary_table = file_url
                     else:
                         files.append(file_url)
+
+                    json_filename = _related_json_filename(f)
+                    if json_filename:
+                        json_path = os.path.join(batch_folder, json_filename)
+                        if os.path.exists(json_path):
+                            json_files[f] = _result_file_url(username, batch, json_filename)
             
             # 按修改时间排序
             try:
-                files.sort(key=lambda p: os.path.getmtime(
-                    os.path.join(batch_folder, os.path.basename(f))
-                ))
+                files.sort(key=lambda p: os.path.getmtime(os.path.join(
+                    batch_folder,
+                    urllib.parse.unquote(p.split('?')[0].rsplit('/', 1)[-1])
+                )))
             except Exception as e:
                 logger.warning(f"排序文件时出错: {e}")
                 files.sort(key=lambda p: p.split('/')[-1].split('?')[0])
@@ -871,7 +889,8 @@ def history():
             # 这样前端可以用原始名称直接查找
             history_data[batch] = {  # 修改这里：使用原始batch名称作为键
                 "files": files,
-                "summary_table": summary_table
+                "summary_table": summary_table,
+                "json_files": json_files
             }
         
         logger.info(f"用户 {username} 共有 {len(history_data)} 个历史数据集")
@@ -958,10 +977,10 @@ def delete_file():
     logger.info(f"文件删除成功: {', '.join(message)}")
     return jsonify({"success": True, "message": "，".join(message)})
 
-# 恢复简单且正确的图片服务路由
+# 结果文件服务路由：PNG 图片和 ECharts JSON 都从这里返回
 @app.route('/static/results/<path:username>/<path:dataset>/<path:filename>')
 def serve_result_image(username, dataset, filename):
-    """处理结果图片请求，支持编码的路径"""
+    """处理结果文件请求，支持编码的路径"""
     try:
         # 解码路径参数
         decoded_username = urllib.parse.unquote(username)
@@ -986,9 +1005,9 @@ def serve_result_image(username, dataset, filename):
 
         if os.path.exists(file_path):
             # logger.info(f"返回文件: {file_path}") # 减少日志噪音
-            # .json和.png缓存一小时
+            # 结果 URL 已带 mtime 版本号，文件内容不变时可以复用缓存。
             response = send_file(file_path)
-            response.headers['Cache-Control'] = 'public, max-age=3600'
+            response.headers['Cache-Control'] = f'public, max-age={RESULT_FILE_CACHE_MAX_AGE}'
             return response
         else:
             logger.warning(f"图形/JSON文件不存在: {file_path}")

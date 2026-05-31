@@ -170,7 +170,8 @@ async function displayDataset(username, dataset) {
     for (const dsKey in historyData) {
       datasetSummaryTables[dsKey] = {
         files: historyData[dsKey].files || [],
-        summary_table: historyData[dsKey].summary_table || null
+        summary_table: historyData[dsKey].summary_table || null,
+        json_files: historyData[dsKey].json_files || {}
       };
     }
     
@@ -224,13 +225,7 @@ async function displayDataset(username, dataset) {
 
             // 根据图片路径推导对应的JSON数据路径
             const decodedUrl = decodeURIComponent(cleanFileName);
-            let jsonUrl = '';
-
-            if (decodedUrl.endsWith('_fit.png')) {
-              jsonUrl = addCacheBustingParam(fileUrl.replace('_fit.png', '_fit.json'));
-            } else if (decodedUrl.endsWith('_Ic_spread.png')) {
-              jsonUrl = addCacheBustingParam(fileUrl.replace('_Ic_spread.png', '_Ic_spread.json'));
-            }
+            const jsonUrl = getChartJsonUrl(dataset, fileUrl);
 
             if (jsonUrl) {
               let jsonData = {};
@@ -322,12 +317,7 @@ async function displayDataset(username, dataset) {
           if (plotImg) plotImg.style.display = 'none';
           if (ivChart) ivChart.style.display = 'block';
           
-          let jsonUrl = '';
-          if (decodedFirst.endsWith('_fit.png')) {
-            jsonUrl = addCacheBustingParam(firstFileUrl.replace('_fit.png', '_fit.json'));
-          } else if (decodedFirst.endsWith('_Ic_spread.png')) {
-            jsonUrl = addCacheBustingParam(firstFileUrl.replace('_Ic_spread.png', '_Ic_spread.json'));
-          }
+          const jsonUrl = getChartJsonUrl(dataset, firstFileUrl);
           
           // 渲染图表
           if (jsonUrl) {
@@ -384,6 +374,29 @@ function updateSummaryTable(dataset) {
     const plotContainerFirstDiv = document.querySelector('#plot-container > div:first-child');
     if (plotContainerFirstDiv) plotContainerFirstDiv.style.flex = '1';
   }
+}
+
+/**
+ * 获取结果图片对应的 ECharts JSON 地址。
+ */
+function getChartJsonUrl(dataset, imageUrl) {
+  if (!imageUrl) return '';
+
+  const imageName = decodeURIComponent(imageUrl.split('?')[0].split('/').pop());
+  const datasetJsonFiles = datasetSummaryTables[dataset]?.json_files || {};
+  if (datasetJsonFiles[imageName]) {
+    return datasetJsonFiles[imageName];
+  }
+
+  const baseUrl = imageUrl.split('?')[0];
+  if (imageName.endsWith('_fit.png')) {
+    return addCacheBustingParam(baseUrl.replace('_fit.png', '_fit.json'));
+  }
+  if (imageName.endsWith('_Ic_spread.png')) {
+    return addCacheBustingParam(baseUrl.replace('_Ic_spread.png', '_Ic_spread.json'));
+  }
+
+  return '';
 }
 
 /**
