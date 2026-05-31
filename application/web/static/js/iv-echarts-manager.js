@@ -6,24 +6,44 @@
 
 let currentChartInstance = null;
 
+const UNIT_MULTIPLIERS = {
+    fV: 1e-15, pV: 1e-12, nV: 1e-9, uV: 1e-6, 'µV': 1e-6, mV: 1e-3,
+    V: 1, kV: 1e3, MV: 1e6, GV: 1e9, TV: 1e12,
+    fA: 1e-15, pA: 1e-12, nA: 1e-9, uA: 1e-6, 'µA': 1e-6, mA: 1e-3,
+    A: 1, kA: 1e3, MA: 1e6, GA: 1e9, TA: 1e12
+};
+
+function getUnitMultiplier(unit) {
+    return UNIT_MULTIPLIERS[unit] ?? 1;
+}
+
+function getAxisScale(storageUnit, displayUnit) {
+    return getUnitMultiplier(storageUnit) / getUnitMultiplier(displayUnit);
+}
+
 /**
- * 转换量化单位到浮点数 (返回 mV/nA 等实际坐标显示需要的数值，建议显示为 mV 和 uA 等)
- * 实际上，ECharts渲染建议直接使用科学计数法或适合的缩放。
- * 为了配合后续使用和显示，这里统一缩放到更易读的数值如：X轴 mV, Y轴 μA，或统一还原为 V / A。
- * 为了减少精度丢失并结合实际超导数据规模，我们将其还原为 SI 基础单位 (V, A) 用于内部存储，
- * 在 formatter 中使用合适的单位。
+ * 将 JSON 中的整数存储坐标换算成当前图表显示单位。
  */
-function createSeriesData(xIntArray, yIntArray) {
+function createSeriesData(xIntArray, yIntArray, xScale = 1, yScale = 1) {
     if (!xIntArray || !yIntArray || xIntArray.length !== yIntArray.length) return [];
     
     const data = [];
     for (let i = 0; i < xIntArray.length; i++) {
         data.push([
-            xIntArray[i], // 原样保留，单位见 axis_unit
-            yIntArray[i]
+            xIntArray[i] * xScale,
+            yIntArray[i] * yScale
         ]);
     }
     return data;
+}
+
+function scaleNullableValue(value, scale) {
+    return value == null ? null : Number(value) * scale;
+}
+
+function formatCategoryValue(value, unit) {
+    const precision = getDecimalPrecisionFloat(unit);
+    return Number(value).toFixed(precision).replace(/\.?0+$/, '');
 }
 
 /**
@@ -56,10 +76,12 @@ function disposeCurrentChart() {
  * 获取数值显示的合理精度
  */
 function getDecimalPrecisionFloat(unit) {
-    if (unit === 'V' || unit === 'A') return 8;
+    if (unit === 'V' || unit === 'A') return 6;
     if (unit === 'mV' || unit === 'mA') return 5;
+    if (unit === 'µV' || unit === 'µA') return 2;
     if (unit === 'uV' || unit === 'uA') return 2;
     if (unit === 'nV' || unit === 'nA') return 0;
+    if (unit === 'pV' || unit === 'pA') return 0;
     return 3;
 }
 
@@ -90,6 +112,10 @@ function renderIVChart(container, jsonData) {
     
     const ivData = jsonData.chart?.iv;
     const unitConf = jsonData.axis_unit || { x_v_unit: 'nV', y_i_unit: 'nA' };
+    // 兼容旧版 JSON：没有 storage_unit 时，认为存储单位与显示单位一致。
+    const storageUnitConf = jsonData.storage_unit || unitConf;
+    const vScale = getAxisScale(storageUnitConf.x_v_unit, unitConf.x_v_unit);
+    const iScale = getAxisScale(storageUnitConf.y_i_unit, unitConf.y_i_unit);
     
     if (!ivData || !ivData.x_v || !ivData.y_i) {
         container.innerHTML = '<div class="empty-message">无法解析IV图表数据, 请重新拟合</div>';
@@ -97,8 +123,14 @@ function renderIVChart(container, jsonData) {
     }
 
     // 提取并转换实测数据
-    const rawSeries = createSeriesData(ivData.x_v, ivData.y_i);
+    const rawSeries = createSeriesData(ivData.x_v, ivData.y_i, vScale, iScale);
     const aux = ivData.aux || {};
+    const scaledAux = {
+        ...aux,
+        ic_pos: scaleNullableValue(aux.ic_pos, iScale),
+        ic_neg: scaleNullableValue(aux.ic_neg, iScale),
+        v_g: scaleNullableValue(aux.v_g, vScale)
+    };
     
     // 计算原始数据的范围，用作坐标轴的固定极值边界（裁切拟合线的越界部分，外扩20%）
     let xMin = Number.POSITIVE_INFINITY;
@@ -114,16 +146,16 @@ function renderIVChart(container, jsonData) {
         if (y > yMax) yMax = y;
     }
     
-    // V和I独立取自身绝对值的20%进行冗余，且向下/上取整为10的整数倍以包裹数据
+    // V 和 I 独立按自身绝对值的 20% 外扩显示范围。
     const vMinNew = xMin - Math.abs(xMin) * 0.2;
     const vMaxNew = xMax + Math.abs(xMax) * 0.2;
     const iMinNew = yMin - Math.abs(yMin) * 0.2;
     const iMaxNew = yMax + Math.abs(yMax) * 0.2;
 
-    const xAxisMinLimit = Math.floor(vMinNew / 10) * 10;
-    const xAxisMaxLimit = Math.ceil(vMaxNew / 10) * 10;
-    const yAxisMinLimit = Math.floor(iMinNew / 10) * 10;
-    const yAxisMaxLimit = Math.ceil(iMaxNew / 10) * 10;
+    const xAxisMinLimit = vMinNew;
+    const xAxisMaxLimit = vMaxNew;
+    const yAxisMinLimit = iMinNew;
+    const yAxisMaxLimit = iMaxNew;
     
     // 初始化 ECharts
     currentChartInstance = echarts.init(container);
@@ -243,15 +275,14 @@ function renderIVChart(container, jsonData) {
     };
 
     // 提取并转换拟合数据线
-    // 提取并转换拟合数据线
     if (ivData.fit_pos && ivData.fit_pos.x_v) {
-        let fitPosSeries = createSeriesData(ivData.fit_pos.x_v, ivData.fit_pos.y_i);
+        let fitPosSeries = createSeriesData(ivData.fit_pos.x_v, ivData.fit_pos.y_i, vScale, iScale);
         fitPosSeries.sort((a, b) => a[0] - b[0]);
         // 找到在初始可视区域内的点，用于锚定标签
         let validPosPoints = fitPosSeries.filter(p => p[0] >= xAxisMinLimit && p[0] <= xAxisMaxLimit && p[1] >= yAxisMinLimit && p[1] <= yAxisMaxLimit);
         let posLabelPoint = validPosPoints.length > 0 ? validPosPoints[validPosPoints.length - 1] : fitPosSeries[fitPosSeries.length - 1];
 
-        const rPosLabel = aux.r_pos ? `R=${Number(aux.r_pos).toPrecision(5)}Ω` : '';
+        const rPosLabel = scaledAux.r_pos ? `R=${Number(scaledAux.r_pos).toPrecision(5)}Ω` : '';
         option.series.push({
             name: 'Fit Pos',
             type: 'line',
@@ -279,13 +310,13 @@ function renderIVChart(container, jsonData) {
     }
 
     if (ivData.fit_neg && ivData.fit_neg.x_v) {
-        let fitNegSeries = createSeriesData(ivData.fit_neg.x_v, ivData.fit_neg.y_i);
+        let fitNegSeries = createSeriesData(ivData.fit_neg.x_v, ivData.fit_neg.y_i, vScale, iScale);
         fitNegSeries.sort((a, b) => a[0] - b[0]);
         // 找到在初始可视区域内的点，用于锚定负向标签（通常是左下角的起点区域）
         let validNegPoints = fitNegSeries.filter(p => p[0] >= xAxisMinLimit && p[0] <= xAxisMaxLimit && p[1] >= yAxisMinLimit && p[1] <= yAxisMaxLimit);
         let negLabelPoint = validNegPoints.length > 0 ? validNegPoints[0] : fitNegSeries[0];
         
-        const rNegLabel = aux.r_neg ? `R=${Number(aux.r_neg).toPrecision(5)}Ω` : '';
+        const rNegLabel = scaledAux.r_neg ? `R=${Number(scaledAux.r_neg).toPrecision(5)}Ω` : '';
         option.series.push({
             name: 'Fit Neg',
             type: 'line',
@@ -312,24 +343,18 @@ function renderIVChart(container, jsonData) {
         });
     }
 
-    // 辅助线 (Ic)
-    // 纵轴单位由于直接使用了 json 原始数据，辅助线的截距也即原来的整型值就是对应的原始数据。
-    // json 中的 aux.ic_pos 被存在 json 时是被转为 int 的（通常与目标坐标系同单位）。
-    const formatUa = (val, unit) => {
-        let num = Number(val);
-        if (unit === 'A') num *= 1e6;
-        else if (unit === 'mA') num *= 1000;
-        else if (unit === 'nA') num /= 1000;
-        else if (unit === 'pA') num /= 1e6;
-        return num.toFixed(1) + ' μA';
+    // 辅助线 (Ic) 与主曲线使用同一组 JSON 坐标单位。
+    const formatAxisValue = (val, unit) => {
+        const precision = getDecimalPrecisionFloat(unit);
+        return `${Number(val).toFixed(precision)} ${unit}`;
     };
 
     const markLines = [];
-    if (aux.ic_pos != null) {
-        markLines.push({ yAxis: aux.ic_pos, label: { position: 'insideEndBottom', formatter: `Ic+: ${formatUa(aux.ic_pos, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
+    if (scaledAux.ic_pos != null) {
+        markLines.push({ yAxis: scaledAux.ic_pos, label: { position: 'insideEndBottom', formatter: `Ic+: ${formatAxisValue(scaledAux.ic_pos, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
     }
-    if (aux.ic_neg != null) {
-        markLines.push({ yAxis: aux.ic_neg, label: { position: 'insideEndTop', formatter: `Ic-: ${formatUa(aux.ic_neg, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
+    if (scaledAux.ic_neg != null) {
+        markLines.push({ yAxis: scaledAux.ic_neg, label: { position: 'insideEndTop', formatter: `Ic-: ${formatAxisValue(scaledAux.ic_neg, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
     }
     
     if (markLines.length > 0) {
@@ -372,14 +397,20 @@ function renderIcSpreadChart(container, jsonData) {
     
     const spreadData = jsonData.chart?.ic_spread;
     const unitConf = jsonData.axis_unit || { x_v_unit: 'nV', y_i_unit: 'nA' };
+    // 兼容旧版 JSON：没有 storage_unit 时，认为存储单位与显示单位一致。
+    const storageUnitConf = jsonData.storage_unit || unitConf;
+    const iScale = getAxisScale(storageUnitConf.y_i_unit, unitConf.y_i_unit);
     
     if (!spreadData || !spreadData.x_ic || !spreadData.y_count) {
         container.innerHTML = '<div class="empty-message">无法解析 Ic Spread 数据</div>';
         return;
     }
     
-    // 构建柱状图数据，原样保留
-    const xData = spreadData.x_ic;
+    // 构建柱状图数据，并从 JSON 存储单位换算到显示单位。
+    // 横轴使用 category，先格式化成字符串，避免 JS 浮点误差显示为 1.2735999999999。
+    const xData = spreadData.x_ic.map(value => (
+        formatCategoryValue(Number(value) * iScale, unitConf.y_i_unit)
+    ));
     const yData = spreadData.y_count;
     
     currentChartInstance = echarts.init(container);

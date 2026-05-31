@@ -19,13 +19,56 @@ from IV_data_process.IVDataProcess_class import IVDataProcess
 from IV_data_process.IV_dataprocess_aux import create_table
 from IV_data_process.core import PipelineConfig
 from IV_data_process.core.result_status import ResultStatus
+from IV_data_process.plotting.utils import number_suffix
+
+
+STORAGE_UNIT = {"x_v_unit": "nV", "y_i_unit": "nA"}
+V_STORAGE_SCALE = 1e9
+I_STORAGE_SCALE = 1e9
 
 
 def _round_array_to_int(values, scale):
-    """按指定比例缩放数组，并转成前端 JSON 使用的整数列表。"""
+    """按固定存储单位缩放数组，并转成 JSON 中更省空间的整数列表。"""
     if values is None:
         return []
     return np.round(np.asarray(values) * scale).astype(int).tolist()
+
+
+def _round_value_to_int(value, scale):
+    """按固定存储单位缩放单个数值，并转成 JSON 中更省空间的整数。"""
+    if value is None:
+        return None
+
+    value = float(value)
+    if not np.isfinite(value):
+        return None
+    return int(np.round(value * scale))
+
+
+def _finite_max(values):
+    """返回数组中有限数值的最大值。"""
+    if values is None:
+        return 0.0
+
+    arr = np.asarray(values, dtype=float)
+    finite_arr = arr[np.isfinite(arr)]
+    if finite_arr.size == 0:
+        return 0.0
+    return float(np.max(finite_arr))
+
+
+def _build_plot_units(i_data, v_data):
+    """为 ECharts 数据选择与 PNG 绘图一致的显示单位。"""
+    i_suffix, i_multiplier = number_suffix(_finite_max(i_data))
+    # 与 PNG 绘图保持一致：电压按 max(V) * 10 选单位，
+    # 避免坐标轴显示成几百个微伏/纳伏这样不便阅读的数值。
+    v_suffix, v_multiplier = number_suffix(_finite_max(v_data) * 10)
+    return {
+        "axis_unit": {
+            "x_v_unit": f"{v_suffix}V",
+            "y_i_unit": f"{i_suffix}A",
+        },
+    }
 
 
 def _build_fit_result(iv):
@@ -49,8 +92,8 @@ def _build_fit_line(i_min, i_max, resistance, intercept):
     arr_i = np.array([i_min, i_max])
     arr_v = arr_i * resistance + intercept
     return {
-        "x_v": _round_array_to_int(arr_v, 1e9),
-        "y_i": _round_array_to_int(arr_i, 1e9),
+        "x_v": _round_array_to_int(arr_v, V_STORAGE_SCALE),
+        "y_i": _round_array_to_int(arr_i, I_STORAGE_SCALE),
     }
 
 
@@ -67,11 +110,11 @@ def _build_ic_spread_data(iv):
         if not ic_values:
             return None
         return {
-            "x_ic": _round_array_to_int(ic_values, 1e9),
+            "x_ic": _round_array_to_int(ic_values, I_STORAGE_SCALE),
             "y_count": [1] * len(ic_values),
             "meta": {
                 "num_jj": len(ic_values),
-                "vg_opt": int(np.round(iv.V_g * 1e9)),
+                "vg_opt": _round_value_to_int(iv.V_g, V_STORAGE_SCALE),
             },
         }
 
@@ -79,13 +122,11 @@ def _build_ic_spread_data(iv):
         return None
 
     return {
-        "x_ic": _round_array_to_int(spread.ic_array, 1e9),
+        "x_ic": _round_array_to_int(spread.ic_array, I_STORAGE_SCALE),
         "y_count": list(spread.jj_counts),
         "meta": {
             "num_jj": int(spread.num_jj) if spread.num_jj is not None else None,
-            "vg_opt": int(np.round(spread.vg_optimal * 1e9))
-            if spread.vg_optimal is not None
-            else None,
+            "vg_opt": _round_value_to_int(spread.vg_optimal, V_STORAGE_SCALE),
         },
     }
 
@@ -99,14 +140,15 @@ def export_iv_data_to_json(iv, output_folder):
         i_data = iv.I_data
         v_data = iv.V_data
         i_min, i_max = np.min(i_data), np.max(i_data)
+        plot_units = _build_plot_units(i_data, v_data)
 
         aux_data = {
             "curve_type": results.classification.curve_type,
-            "ic_pos": int(np.round(ic_pos * 1e9)) if ic_pos is not None else None,
-            "ic_neg": int(np.round(ic_neg * 1e9)) if ic_neg is not None else None,
+            "ic_pos": _round_value_to_int(ic_pos, I_STORAGE_SCALE),
+            "ic_neg": _round_value_to_int(ic_neg, I_STORAGE_SCALE),
             "r_pos": float(r_pos) if r_pos is not None else None,
             "r_neg": float(r_neg) if r_neg is not None else None,
-            "v_g": int(np.round(iv.V_g * 1e9)) if iv.V_g is not None else None,
+            "v_g": _round_value_to_int(iv.V_g, V_STORAGE_SCALE),
             "rsg_pos": float(results.rsg.rsg_p) if results.rsg.rsg_p is not None else None,
             "rsg_neg": float(results.rsg.rsg_m) if results.rsg.rsg_m is not None else None,
         }
@@ -114,11 +156,12 @@ def export_iv_data_to_json(iv, output_folder):
         fit_json_data = {
             "schema_version": 1,
             "file": iv.filename,
-            "axis_unit": {"x_v_unit": "nV", "y_i_unit": "nA"},
+            "storage_unit": STORAGE_UNIT,
+            "axis_unit": plot_units["axis_unit"],
             "chart": {
                 "iv": {
-                    "x_v": _round_array_to_int(v_data, 1e9),
-                    "y_i": _round_array_to_int(i_data, 1e9),
+                    "x_v": _round_array_to_int(v_data, V_STORAGE_SCALE),
+                    "y_i": _round_array_to_int(i_data, I_STORAGE_SCALE),
                     "fit_pos": _build_fit_line(i_min, i_max, r_pos, vintcp_pos),
                     "fit_neg": _build_fit_line(i_min, i_max, r_neg, vintcp_neg),
                     "aux": aux_data,
@@ -132,18 +175,19 @@ def export_iv_data_to_json(iv, output_folder):
 
         json_v_path = os.path.join(output_folder, f"{base_filename}_fit.json")
         with open(json_v_path, "w", encoding="utf-8") as f:
-            json.dump(fit_json_data, f, ensure_ascii=False)
+            json.dump(fit_json_data, f, ensure_ascii=False, separators=(",", ":"))
 
         if ic_spread_data is not None:
             spread_json_data = {
                 "schema_version": 1,
                 "file": iv.filename,
-                "axis_unit": {"x_v_unit": "nV", "y_i_unit": "nA"},
+                "storage_unit": STORAGE_UNIT,
+                "axis_unit": plot_units["axis_unit"],
                 "chart": {"ic_spread": ic_spread_data},
             }
             json_spread_path = os.path.join(output_folder, f"{base_filename}_Ic_spread.json")
             with open(json_spread_path, "w", encoding="utf-8") as f:
-                json.dump(spread_json_data, f, ensure_ascii=False)
+                json.dump(spread_json_data, f, ensure_ascii=False, separators=(",", ":"))
 
     except Exception as j_err:
         print(f"JSON 导出错误: {j_err}")
