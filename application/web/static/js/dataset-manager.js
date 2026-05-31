@@ -8,6 +8,7 @@ let currentSelectedDataset = '';
 let datasetSummaryTables = {};
 let currentInputFileCount = 0;
 let currentResultFileCount = 0;
+let isAutoContinuingProcess = false;
 
 // DOM元素引用
 let userSel, dsSel, fileList, plotImg, summaryImg, summaryContainer;
@@ -128,12 +129,20 @@ async function loadDatasetsForUser(username, keepCurrentSelection = false) {
       let datasetToSelect;
       if (keepCurrentSelection && previousSelection && reversedDatasets.includes(previousSelection)) {
         datasetToSelect = previousSelection;
+      } else if (!keepCurrentSelection && window.storageManager && window.storageManager.getStoredDataset) {
+        const storedDataset = window.storageManager.getStoredDataset();
+        datasetToSelect = storedDataset && reversedDatasets.includes(storedDataset)
+          ? storedDataset
+          : reversedDatasets[0];
       } else {
         datasetToSelect = reversedDatasets[0];
       }
       
       dsSel.value = datasetToSelect;
       currentSelectedDataset = datasetToSelect;
+      if (window.storageManager && window.storageManager.saveCurrentDataset) {
+        window.storageManager.saveCurrentDataset(datasetToSelect);
+      }
       if (btnDeleteDataset) btnDeleteDataset.style.display = 'block';
       await displayDataset(username, datasetToSelect);
     } else {
@@ -349,6 +358,8 @@ async function displayDataset(username, dataset) {
     if (window.downloadManager && window.downloadManager.updateDownloadButtonState) {
       window.downloadManager.updateDownloadButtonState();
     }
+
+    await continuePendingProcessIfNeeded(username, dataset);
     
   } catch (err) {
     showProcessResult(`加载数据失败：${err.message}`, false);
@@ -359,7 +370,8 @@ async function displayDataset(username, dataset) {
  * 更新参数总结表显示
  */
 function updateSummaryTable(dataset) {
-  const summaryUrl = datasetSummaryTables[dataset]?.summary_table;
+  const datasetData = datasetSummaryTables[dataset] || {};
+  const summaryUrl = datasetData.summary_table;
   
   if (!summaryImg || !summaryContainer) return;
   
@@ -383,7 +395,8 @@ function getChartJsonUrl(dataset, imageUrl) {
   if (!imageUrl) return '';
 
   const imageName = decodeURIComponent(imageUrl.split('?')[0].split('/').pop());
-  const datasetJsonFiles = datasetSummaryTables[dataset]?.json_files || {};
+  const datasetData = datasetSummaryTables[dataset] || {};
+  const datasetJsonFiles = datasetData.json_files || {};
   if (datasetJsonFiles[imageName]) {
     return datasetJsonFiles[imageName];
   }
@@ -438,6 +451,88 @@ function getFileCounts() {
 }
 
 /**
+ * 保存当前界面位置，便于检测到 JS 更新并刷新页面后恢复。
+ */
+function saveCurrentSelection(username, dataset) {
+  if (!window.storageManager) return;
+  if (window.storageManager.saveCurrentUser && username) {
+    window.storageManager.saveCurrentUser(username);
+  }
+  if (window.storageManager.saveCurrentDataset && dataset) {
+    window.storageManager.saveCurrentDataset(dataset);
+  }
+}
+
+/**
+ * 执行拟合前检查本地 JS 是否已落后于服务器版本。
+ * @returns {Promise<boolean>} 返回 true 表示已触发刷新，调用方应停止当前操作。
+ */
+async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = false) {
+  if (!window.APP_JS_VERSIONS) return false;
+
+  try {
+    const response = await fetch(`/app-js-versions?_=${Date.now()}`, { cache: 'no-store' });
+    if (!response.ok) {
+      console.warn(`JS版本检查失败: HTTP ${response.status}`);
+      return false;
+    }
+
+    const data = await response.json();
+    const latestVersions = data.versions || {};
+    const currentVersions = window.APP_JS_VERSIONS || {};
+    const changed = Object.keys(latestVersions).some(
+      filename => latestVersions[filename] !== currentVersions[filename]
+    );
+
+    if (!changed) return false;
+
+    saveCurrentSelection(username, dataset);
+    if (continueAfterReload && window.storageManager && window.storageManager.savePendingProcess) {
+      window.storageManager.savePendingProcess(username, dataset);
+    }
+    showProcessResult('检测到页面脚本已更新，正在刷新后继续执行拟合...', true);
+    setTimeout(() => {
+      window.location.reload();
+    }, 300);
+    return true;
+  } catch (error) {
+    console.warn('JS版本检查失败:', error);
+    return false;
+  }
+}
+
+/**
+ * 如果刷新前已有待继续执行的拟合任务，则在当前数据集恢复后自动继续。
+ */
+async function continuePendingProcessIfNeeded(username, dataset) {
+  if (!window.storageManager || !window.storageManager.getPendingProcess || !window.storageManager.clearPendingProcess) {
+    return;
+  }
+
+  const pendingProcess = window.storageManager.getPendingProcess();
+  if (!pendingProcess) return;
+
+  const expired = Date.now() - Number(pendingProcess.savedAt || 0) > 5 * 60 * 1000;
+  if (expired) {
+    window.storageManager.clearPendingProcess();
+    return;
+  }
+
+  if (pendingProcess.username !== username || pendingProcess.dataset !== dataset) {
+    return;
+  }
+
+  window.storageManager.clearPendingProcess();
+  isAutoContinuingProcess = true;
+  showProcessResult('页面已更新，正在继续执行拟合...', true);
+  try {
+    await handleProcessDataset();
+  } finally {
+    isAutoContinuingProcess = false;
+  }
+}
+
+/**
  * 事件处理函数
  */
 async function handleUserChange() {
@@ -451,6 +546,7 @@ async function handleDatasetChange() {
   const ds = dsSel ? dsSel.value : '';
   if (!ds) return;
   currentSelectedDataset = ds;
+  saveCurrentSelection(username, ds);
   await displayDataset(username, ds);
 }
 
@@ -546,6 +642,10 @@ async function handleProcessDataset() {
   
   try {
     clearProcessResult();
+
+    const didReload = await reloadIfJsAssetsChanged(username, dataset, !isAutoContinuingProcess);
+    if (didReload) return;
+
     if (btnProcess) {
       btnProcess.disabled = true;
       btnProcess.textContent = '处理中...';
@@ -565,9 +665,7 @@ async function handleProcessDataset() {
       showProcessResult(successMsg + errorMsg, true);
       
       // 执行拟合成功后存储当前用户
-      if (window.storageManager && window.storageManager.saveCurrentUser) {
-        window.storageManager.saveCurrentUser(username);
-      }
+      saveCurrentSelection(username, dataset);
       
       // 处理成功后重新加载数据集
       await loadDatasetsForUser(username, true);

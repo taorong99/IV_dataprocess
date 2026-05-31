@@ -316,6 +316,9 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <!-- JSZip库用于打包下载 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script>
+      window.APP_JS_VERSIONS = {{ js_asset_versions() | tojson }};
+    </script>
     
     <!-- 全局函数定义（供图片预览使用） -->
     <script>

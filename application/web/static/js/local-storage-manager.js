@@ -4,6 +4,8 @@
  */
 
 const STORAGE_KEY = 'last_valid_username';
+const DATASET_STORAGE_KEY = 'last_valid_dataset';
+const PENDING_PROCESS_STORAGE_KEY = 'pending_process_after_reload';
 var DEFAULT_USER = '默认用户';
 
 /**
@@ -54,6 +56,83 @@ function getStoredUser() {
   } catch (error) {
     console.error('读取localStorage失败:', error);
     return null;
+  }
+}
+
+/**
+ * 保存当前数据集到localStorage
+ * @param {string} dataset - 要保存的数据集名
+ */
+function saveCurrentDataset(dataset) {
+  if (!dataset || typeof dataset !== 'string' || dataset.trim() === '') {
+    console.warn('saveCurrentDataset: 无效的数据集名', dataset);
+    return false;
+  }
+
+  try {
+    localStorage.setItem(DATASET_STORAGE_KEY, dataset.trim());
+    return true;
+  } catch (error) {
+    console.error('保存数据集偏好失败:', error);
+    return false;
+  }
+}
+
+/**
+ * 从localStorage读取存储的数据集名
+ * @returns {string|null} 存储的数据集名，如果没有则返回null
+ */
+function getStoredDataset() {
+  try {
+    const stored = localStorage.getItem(DATASET_STORAGE_KEY);
+    return stored ? stored.trim() : null;
+  } catch (error) {
+    console.error('读取数据集偏好失败:', error);
+    return null;
+  }
+}
+
+/**
+ * 记录刷新后需要继续执行拟合的数据集。
+ */
+function savePendingProcess(username, dataset) {
+  if (!username || !dataset) return false;
+
+  try {
+    localStorage.setItem(PENDING_PROCESS_STORAGE_KEY, JSON.stringify({
+      username,
+      dataset,
+      savedAt: Date.now()
+    }));
+    return true;
+  } catch (error) {
+    console.error('保存刷新后拟合任务失败:', error);
+    return false;
+  }
+}
+
+/**
+ * 读取刷新后待继续执行的拟合任务。
+ */
+function getPendingProcess() {
+  try {
+    const raw = localStorage.getItem(PENDING_PROCESS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    console.error('读取刷新后拟合任务失败:', error);
+    clearPendingProcess();
+    return null;
+  }
+}
+
+/**
+ * 清除刷新后待继续执行的拟合任务。
+ */
+function clearPendingProcess() {
+  try {
+    localStorage.removeItem(PENDING_PROCESS_STORAGE_KEY);
+  } catch (error) {
+    console.error('清除刷新后拟合任务失败:', error);
   }
 }
 
@@ -113,6 +192,17 @@ function clearStoredUser() {
 }
 
 /**
+ * 清除存储的数据集名
+ */
+function clearStoredDataset() {
+  try {
+    localStorage.removeItem(DATASET_STORAGE_KEY);
+  } catch (error) {
+    console.error('清除数据集偏好失败:', error);
+  }
+}
+
+/**
  * 检查localStorage是否可用
  * @returns {boolean} 是否可用
  */
@@ -130,11 +220,19 @@ function isLocalStorageAvailable() {
 // 暴露给全局使用
 window.storageManager = {
   saveCurrentUser,
+  saveCurrentDataset,
+  savePendingProcess,
   getStoredUser,
+  getStoredDataset,
+  getPendingProcess,
   getValidUserToLoad,
   clearStoredUser,
+  clearStoredDataset,
+  clearPendingProcess,
   isLocalStorageAvailable,
   STORAGE_KEY,
+  DATASET_STORAGE_KEY,
+  PENDING_PROCESS_STORAGE_KEY,
   DEFAULT_USER
 };
 
@@ -150,6 +248,7 @@ document.addEventListener('DOMContentLoaded', function() {
     console.log('当前存储状态:', { 
       localStorage可用: isLocalStorageAvailable(),
       存储的用户: stored,
+      存储的数据集: getStoredDataset(),
       存储键: STORAGE_KEY 
     });
   }, 500);

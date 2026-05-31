@@ -81,6 +81,19 @@ DEFAULT_USER = "默认用户"
 DATASET_META_FILENAME = ".datasets_meta.json"
 STATIC_JS_CACHE_MAX_AGE = 31536000  # 1年；JS URL 带版本号后可以安全使用长缓存
 RESULT_FILE_CACHE_MAX_AGE = 7 * 24 * 60 * 60  # 7天；结果文件用 mtime 版本号控制更新
+WEB_JS_FILES = (
+    "js/utils.js",
+    "js/api.js",
+    "js/local-storage-manager.js",
+    "js/iv-chart-cache-manager.js",
+    "js/iv-echarts-manager.js",
+    "js/dataset-manager.js",
+    "js/upload.js",
+    "js/download.js",
+    "js/image-viewer.js",
+    "js/ui-handlers.js",
+    "js/main.js",
+)
 upload_progress = {}
 
 # 创建必要的文件夹
@@ -98,6 +111,13 @@ def _file_mtime_version(file_path):
 def _static_file_version(filename):
     """返回静态文件的修改时间版本号。"""
     return _file_mtime_version(APP_DIR / "static" / filename)
+
+def _js_asset_versions():
+    """返回当前页面会加载的本地 JS 文件版本表。"""
+    return {
+        filename: _static_file_version(filename)
+        for filename in WEB_JS_FILES
+    }
 
 def _result_file_url(username, dataset, filename):
     """生成带 mtime 版本号的结果文件 URL。"""
@@ -123,7 +143,7 @@ def _related_json_filename(image_filename):
 
 @app.context_processor
 def inject_static_url():
-    """向模板注入带版本号的本地静态文件 URL 生成函数。"""
+    """向模板注入带版本号的本地静态文件 URL 生成函数和 JS 版本表。"""
     def static_url(filename):
         url = url_for("static", filename=filename)
         version = _static_file_version(filename)
@@ -131,7 +151,10 @@ def inject_static_url():
             return url
         return f"{url}?v={version}"
 
-    return {"static_url": static_url}
+    return {
+        "static_url": static_url,
+        "js_asset_versions": _js_asset_versions,
+    }
 
 # 配置日志
 def setup_logger():
@@ -447,6 +470,13 @@ def process_iv_data(input_folder, output_folder):
 def index():
     logger.info("访问首页")
     return render_template("index.html")
+
+@app.route('/app-js-versions', methods=['GET'])
+def app_js_versions():
+    """返回当前 Web 端本地 JS 文件版本，用于旧页面在执行关键操作前自检。"""
+    response = jsonify({"versions": _js_asset_versions()})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 # 列出所有用户
 @app.route('/users', methods=['GET'])
