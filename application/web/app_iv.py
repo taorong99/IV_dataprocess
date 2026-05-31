@@ -3,6 +3,7 @@ import shutil
 import time
 import re
 import logging
+import json
 from logging.handlers import RotatingFileHandler
 import matplotlib
 matplotlib.use('Agg')
@@ -77,6 +78,7 @@ INPUTS_FOLDER = os.path.join(BASE_FOLDER, "inputs")
 RESULTS_FOLDER = os.path.join(BASE_FOLDER, "results")
 LOGS_FOLDER = str(APP_DIR / "logs")
 DEFAULT_USER = "默认用户"
+DATASET_META_FILENAME = ".datasets_meta.json"
 upload_progress = {}
 
 # 创建必要的文件夹
@@ -154,6 +156,81 @@ def ensure_default_user():
 
 ensure_default_user()
 
+
+def _dataset_meta_path(username):
+    """返回用户级数据集元数据文件路径。"""
+    return os.path.join(INPUTS_FOLDER, username, DATASET_META_FILENAME)
+
+
+def _load_dataset_meta(username):
+    """读取用户的数据集排序元数据。"""
+    meta_path = _dataset_meta_path(username)
+    if not os.path.exists(meta_path):
+        return {}
+
+    try:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        datasets = data.get("datasets", {})
+        return datasets if isinstance(datasets, dict) else {}
+    except Exception as e:
+        logger.warning(f"读取数据集元数据失败: {meta_path}, {e}")
+        return {}
+
+
+def _save_dataset_meta(username, datasets_meta):
+    """写入用户的数据集排序元数据。"""
+    user_input_folder = os.path.join(INPUTS_FOLDER, username)
+    os.makedirs(user_input_folder, exist_ok=True)
+    meta_path = _dataset_meta_path(username)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump({"datasets": datasets_meta}, f, ensure_ascii=False, indent=2)
+
+
+def _dataset_fallback_created_at(user_input_folder, user_result_folder, dataset):
+    """为没有元数据的旧数据集提供一次性兜底时间。"""
+    candidates = []
+    for base_folder in (user_input_folder, user_result_folder):
+        dataset_folder = os.path.join(base_folder, dataset)
+        if os.path.exists(dataset_folder):
+            candidates.append(os.path.getctime(dataset_folder))
+    return min(candidates) if candidates else time.time()
+
+
+def _record_dataset_created(username, dataset, created_at=None, overwrite=False):
+    """记录数据集创建时间，作为跨复制操作稳定存在的排序依据。"""
+    datasets_meta = _load_dataset_meta(username)
+    if overwrite or dataset not in datasets_meta or "created_at" not in datasets_meta[dataset]:
+        datasets_meta[dataset] = {
+            "created_at": created_at if created_at is not None else time.time()
+        }
+        _save_dataset_meta(username, datasets_meta)
+
+
+def _remove_dataset_meta(username, dataset):
+    """删除数据集对应的排序元数据。"""
+    datasets_meta = _load_dataset_meta(username)
+    if dataset in datasets_meta:
+        datasets_meta.pop(dataset, None)
+        _save_dataset_meta(username, datasets_meta)
+
+
+def _sync_dataset_meta(username, datasets, user_input_folder, user_result_folder):
+    """为没有元数据的历史数据集补齐创建时间，并返回完整元数据。"""
+    datasets_meta = _load_dataset_meta(username)
+    changed = False
+    for dataset in datasets:
+        if dataset not in datasets_meta or "created_at" not in datasets_meta[dataset]:
+            datasets_meta[dataset] = {
+                "created_at": _dataset_fallback_created_at(
+                    user_input_folder, user_result_folder, dataset
+                )
+            }
+            changed = True
+    if changed:
+        _save_dataset_meta(username, datasets_meta)
+    return datasets_meta
+
 def smart_read(file_path, filename):
     ext = os.path.splitext(filename)[1].lower().strip()
     try:
@@ -213,7 +290,8 @@ def _fallback_process_one_by_one(input_folder, output_folder):
     """Auxiliary function: Process files one by one using the legacy process_data"""
     results = {}
     input_files = [f for f in os.listdir(input_folder) 
-                  if f.lower().endswith(('.txt', '.csv')) and os.path.isfile(os.path.join(input_folder, f))]
+                  if f.lower().endswith(('.txt', '.csv'))
+                  and os.path.isfile(os.path.join(input_folder, f))]
     
     for filename in input_files:
         try:
@@ -282,7 +360,8 @@ def process_iv_data(input_folder, output_folder):
         # 根据文件名前缀匹配：例如 "3-4_fit.png" 对应原始文件 "3-4.txt" 或 "3-4.csv"
         results = {}
         input_files = [f for f in os.listdir(input_folder) 
-                      if f.lower().endswith(('.txt', '.csv')) and os.path.isfile(os.path.join(input_folder, f))]
+                      if f.lower().endswith(('.txt', '.csv'))
+                      and os.path.isfile(os.path.join(input_folder, f))]
         
         for input_file in input_files:
             # 提取基础文件名（不含扩展名）
@@ -392,11 +471,15 @@ def list_datasets():
     # 合并数据集列表，去重
     all_datasets = list(set(input_datasets + result_datasets))
     
-    # 按创建时间排序 - 升序（老的在前，新的在后）
-    all_datasets.sort(key=lambda d: os.path.getctime(
-        os.path.join(user_input_folder, d) if os.path.exists(os.path.join(user_input_folder, d)) 
-        else os.path.join(user_result_folder, d)
-    ))
+    datasets_meta = _sync_dataset_meta(
+        username, all_datasets, user_input_folder, user_result_folder
+    )
+    
+    # 按应用记录的创建时间排序 - 升序（老的在前，新的在后）。
+    # 不直接依赖目录 ctime，因为复制 static 文件夹会重置文件系统创建时间。
+    all_datasets.sort(
+        key=lambda d: (datasets_meta.get(d, {}).get("created_at", float("inf")), d)
+    )
     
     # 返回原始数据集名称，不要编码！
     # 之前错误的代码：encoded_datasets = [urllib.parse.quote(dataset, safe='') for dataset in all_datasets]
@@ -428,6 +511,7 @@ def create_dataset():
     ds_result_folder = os.path.join(user_result_folder, dataset)
     os.makedirs(ds_input_folder, exist_ok=True)
     os.makedirs(ds_result_folder, exist_ok=True)
+    _record_dataset_created(username, dataset)
     
     logger.info(f"数据集创建成功: {dataset}, 路径: {ds_input_folder}")
     return jsonify({"success": True, "dataset": dataset})
@@ -484,6 +568,7 @@ def delete_dataset():
             logger.info(f"results文件夹不存在: {ds_result_folder}")
         
         logger.info(f"数据集 '{dataset}' 标记删除成功")
+        _remove_dataset_meta(username, dataset)
         return jsonify({"success": True, "message": f"数据集 '{dataset}' 已标记删除"})
     
     except Exception as e:
