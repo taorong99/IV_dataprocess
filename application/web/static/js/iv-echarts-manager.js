@@ -351,10 +351,10 @@ function renderIVChart(container, jsonData) {
 
     const markLines = [];
     if (scaledAux.ic_pos != null) {
-        markLines.push({ yAxis: scaledAux.ic_pos, label: { position: 'insideEndBottom', formatter: `Ic+: ${formatAxisValue(scaledAux.ic_pos, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
+        markLines.push({ yAxis: scaledAux.ic_pos, label: { position: 'insideEndTop', distance: 3, formatter: `Ic+: ${formatAxisValue(scaledAux.ic_pos, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
     }
     if (scaledAux.ic_neg != null) {
-        markLines.push({ yAxis: scaledAux.ic_neg, label: { position: 'insideEndTop', formatter: `Ic-: ${formatAxisValue(scaledAux.ic_neg, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
+        markLines.push({ yAxis: scaledAux.ic_neg, label: { position: 'insideEndBottom', distance: 5, formatter: `Ic-: ${formatAxisValue(scaledAux.ic_neg, unitConf.y_i_unit)}` }, lineStyle: { color: '#ffb703', type: 'dashed' } });
     }
     
     if (markLines.length > 0) {
