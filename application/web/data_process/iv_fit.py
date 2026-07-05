@@ -149,6 +149,8 @@ def export_iv_data_to_json(iv, output_folder):
             "r_pos": float(r_pos) if r_pos is not None else None,
             "r_neg": float(r_neg) if r_neg is not None else None,
             "v_g": _round_value_to_int(iv.V_g, V_STORAGE_SCALE),
+            "vg_fitp": _round_value_to_int(results.vg.vg_fitp, V_STORAGE_SCALE),
+            "vg_fitm": _round_value_to_int(results.vg.vg_fitm, V_STORAGE_SCALE),
             "rsg_pos": float(results.rsg.rsg_p) if results.rsg.rsg_p is not None else None,
             "rsg_neg": float(results.rsg.rsg_m) if results.rsg.rsg_m is not None else None,
         }

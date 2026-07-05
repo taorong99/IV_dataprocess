@@ -55,6 +55,7 @@ def _build_table_row(iv, has_jja):
     ic_text = _format_pair(ic_fitp, ic_fitm, scale=1e6, fmt=".1f")
     resistance_text = _format_pair(r_fitp, r_fitm, fmt=".2f")
     intercept_text = _format_pair(vintcp_p, vintcp_m, scale=1e3, fmt=".2f")
+    vg_text = _format_pair(results.vg.vg_fitp, results.vg.vg_fitm, scale=1e3, fmt=".2f")
 
     icr_p = None
     icr_m = None
@@ -91,6 +92,7 @@ def _build_table_row(iv, has_jja):
         resistance_text,
         icr_text,
         intercept_text,
+        vg_text,
         rsg_text,
     ]
     if has_jja:
@@ -101,7 +103,7 @@ def _build_table_row(iv, has_jja):
 
 def _build_empty_row(iv, has_jja, fallback="unknown"):
     """为取数失败的对象生成一行空白占位数据。"""
-    row = [_get_file_stem(iv, fallback=fallback), "/", "/", "/", "/", "/"]
+    row = [_get_file_stem(iv, fallback=fallback), "/", "/", "/", "/", "/", "/"]
     if has_jja:
         row.extend(["/", "/"])
     row.append("/")
@@ -152,6 +154,7 @@ def create_table(ivs: list, save_table=False):
             "R_fit(Ohm)",
             "IcR(mV)",
             "V_intercept(mV)",
+            "Vg(mV)",
             "R_sg(Ohm)",
             "num_JJ",
             "Vg_opt(mV)",
@@ -164,6 +167,7 @@ def create_table(ivs: list, save_table=False):
             "R_fit(Ohm)",
             "IcR(mV)",
             "V_intercept(mV)",
+            "Vg(mV)",
             "R_sg(Ohm)",
             "curve_type",
         ]

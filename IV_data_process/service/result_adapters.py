@@ -94,8 +94,8 @@ def run_vg_analysis(curve_type: str, segms: list[dict] | None) -> VgResult:
         )
 
     try:
-        vg = get_Vg_func(curve_type, segms)
-        if vg == 0.0:
+        vg_fitp, vg_fitm = get_Vg_func(curve_type, segms)
+        if vg_fitp == 0.0 and vg_fitm == 0.0:
             return VgResult(
                 status=ResultStatus.INSUFFICIENT_DATA,
                 issue=ResultIssue(
@@ -106,7 +106,9 @@ def run_vg_analysis(curve_type: str, segms: list[dict] | None) -> VgResult:
 
         return VgResult(
             status=ResultStatus.OK,
-            vg=float(vg),
+            vg=float(vg_fitp) if vg_fitp != 0.0 else float(vg_fitm),
+            vg_fitp=float(vg_fitp) if vg_fitp != 0.0 else None,
+            vg_fitm=float(vg_fitm) if vg_fitm != 0.0 else None,
         )
     except Exception as exc:
         return VgResult(

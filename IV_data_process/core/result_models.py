@@ -73,6 +73,8 @@ class VgResult:
 
     status: ResultStatus = ResultStatus.NOT_RUN
     vg: float | None = None
+    vg_fitp: float | None = None
+    vg_fitm: float | None = None
     issue: ResultIssue | None = None
 
 

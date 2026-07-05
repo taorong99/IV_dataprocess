@@ -516,15 +516,17 @@ class IVDataProcess:
         self.results.classification = result
         return result.curve_type
 
-    def get_Vg(self) -> float:
+    def get_Vg(self) -> tuple[float, float]:
         """
-        根据正向扫描的回滞段得到Vg值.
+        根据正向/负向扫描的回滞段得到Vg值.
         """
         curve_type = self._ensure_curve_type()
         segms = self._ensure_segments()
         result = run_vg_analysis(curve_type, segms)
         self.results.vg = result
-        return result.vg if result.vg is not None else 0.0
+        Vg_fitp = result.vg_fitp if result.vg_fitp is not None else 0.0
+        Vg_fitm = result.vg_fitm if result.vg_fitm is not None else 0.0
+        return Vg_fitp, Vg_fitm
 
     def get_Ic(self, Ic_ests: list = [None, None]) -> tuple[float, float]:
 

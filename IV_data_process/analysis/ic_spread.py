@@ -57,7 +57,7 @@ def get_Ic_spread_func(curve_type: str, segms: list, V_g: float, sigma: float=0.
         return (np.array([]), [], V_g, 1)
     minarg = minargs[0][0]
     
-    actual_Vg = get_Vg_func(curve_type, segms)
+    actual_Vg, _ = get_Vg_func(curve_type, segms)
     # 连续3个点小于V_g/3才有效, 是否要考虑绝对值防止负阻?
     maxarg = len(V_diff) - 1
     for n in range(minarg, len(V_diff) - 3):
