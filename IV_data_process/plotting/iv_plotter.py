@@ -1,15 +1,56 @@
 # -*- coding: utf-8 -*-
+from __future__ import annotations
+
 import os
 import numpy as np
 import matplotlib.pyplot as plt
 from .utils import number_suffix
+
+
+def _is_valid_vg(value: float | None) -> bool:
+    """判断 Vg 提取结果是否可以用于绘图。"""
+    return value is not None and np.isfinite(value) and value != 0.0
+
+
+def _format_vg_label_part(name: str, value: float, multiplier: float, suffix: str) -> str:
+    """按自适应电压单位格式化单个 Vg 图例文本。"""
+    return f'{name}={value / multiplier:.2f} {suffix}V'
+
+
+def _plot_vg_fit_lines(Vg_fitp: float | None, Vg_fitm: float | None, V_plot_multiplier: float, I_plot: np.ndarray):
+    """使用 get_Vg() 的结果绘制正向/负向 Vg 参考线。"""
+    vg_values = []
+    label_items = []
+    if _is_valid_vg(Vg_fitp):
+        vg_values.append(Vg_fitp / V_plot_multiplier)
+        label_items.append(('Vg+', Vg_fitp))
+    if _is_valid_vg(Vg_fitm):
+        vg_values.append(Vg_fitm / V_plot_multiplier)
+        label_items.append(('Vg-', Vg_fitm))
+    if not vg_values:
+        return
+
+    suffix, multiplier = number_suffix(max(abs(value) for _, value in label_items))
+    label_parts = [
+        _format_vg_label_part(name, value, multiplier, suffix)
+        for name, value in label_items
+    ]
+
+    plt.vlines(
+        vg_values,
+        I_plot.min(),
+        I_plot.max(),
+        linestyles='-.',
+        color='gray',
+        label=', '.join(label_parts),
+    )
+
 
 def plot_IV_func(
     I_data: np.ndarray,
     V_data: np.ndarray,
     fit_result: np.ndarray,
     curve_type: str,
-    V_g: float,
     filename: str,
     file_path: str,
     Rsg_p: float = None,
@@ -17,6 +58,8 @@ def plot_IV_func(
     Vg_optimal: float = None,
     num_JJ: int = None,
     linestyle: str = None,
+    Vg_fitp: float = None,
+    Vg_fitm: float = None,
     save_fig: bool = False
 ):
     Ic_1, Ic_2, R_fitp, R_fitm, Vintcp_p, Vintcp_m = fit_result
@@ -60,21 +103,16 @@ def plot_IV_func(
         plt.plot(V_pfit_plot, I_plot, label=f'R_+={R_fitp:.4g} Ω, V_intercept={intercp_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
         plt.plot(V_mfit_plot, I_plot, label=f'R_-={R_fitm:.4g} Ω, V_intercept={intercm_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
 
-    # V_g和Rsg示意线
+    # Vg 和 Rsg 示意线
     if curve_type == 'JJu':
-        Vg_plot = [V_g/V_plot_multiplier, -V_g/V_plot_multiplier]
-        if V.max() < V_g*0.75:
-            Vg_plot.pop(0)
-        if V.min() > -V_g*0.75:
-            Vg_plot.pop(-1)
-        plt.vlines((Vg_plot), I_plot.min(), I_plot.max(), linestyles='dashed', color='gray')
+        _plot_vg_fit_lines(Vg_fitp, Vg_fitm, V_plot_multiplier, I_plot)
         try:
             plt.plot(V[I>0]/V_plot_multiplier, V[I>0]/Rsg_p/I_plot_multiplier, label=f'Rsg_p={Rsg_p:.1f} Ω, Rsg_m={Rsg_m:.1f} Ω', linestyle=':', color='black')
             plt.plot(V[I<0]/V_plot_multiplier, V[I<0]/Rsg_m/I_plot_multiplier, linestyle=':', color='black')
         except:
             print('Rsg plot error')
     elif curve_type == 'JJa':
-        plt.vlines((Vg_optimal*num_JJ/V_plot_multiplier, -Vg_optimal*num_JJ/V_plot_multiplier), I_plot.min(), I_plot.max(), linestyles='dashed', color='gray')
+        _plot_vg_fit_lines(Vg_fitp, Vg_fitm, V_plot_multiplier, I_plot)
 
     # 数据点,最后画以覆盖前面的辅助线
     if curve_type in ['R', 'JJo', 'JJs']:
@@ -83,7 +121,6 @@ def plot_IV_func(
     else:
         linestyle = '-' if linestyle is None else linestyle
         plt.plot(V_plot, I_plot, linestyle, label='data', markersize=2)
-        plt.vlines(V_g, I.min(), I.max(), linestyles='dashed', color='gray')
 
     plt.xlabel('V(' + V_plot_suffix + 'V)')
     plt.ylabel('I(' + I_plot_suffix + 'A)')

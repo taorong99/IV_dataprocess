@@ -658,7 +658,7 @@ class IVDataProcess:
 
     def plot_IV(self, linestyle=None, save_fig: bool = False):
         """
-        画IV曲线图, 根据I_data和V_data而不是I_raw和V_raw. 画图时会根据IV曲线的类型, 临界电流, R拟合结果, V_g等信息进行标注. 画图时会自动调整电流和电压的单位, 使得数值不会太大或太小.
+        画IV曲线图, 根据I_data和V_data而不是I_raw和V_raw. 画图时会根据IV曲线的类型, 临界电流, R拟合结果, Vg等信息进行标注. 画图时会自动调整电流和电压的单位, 使得数值不会太大或太小.
 
         Parameters:
             linestyle(str): 画图的线型, 默认为None, 即JJo和R是数据点, JJu是实线.
@@ -667,18 +667,21 @@ class IVDataProcess:
         curve_type = self._ensure_curve_type()
         if curve_type == 'JJa' and self.results.ic_spread.status is ResultStatus.NOT_RUN:
             self.get_Ic_spread()
+        if curve_type in ('JJu', 'JJa') and self.results.vg.status is ResultStatus.NOT_RUN:
+            self.get_Vg()
 
         Rsg_p = self.results.rsg.rsg_p
         Rsg_m = self.results.rsg.rsg_m
         Vg_optimal = self.results.ic_spread.vg_optimal
         num_JJ = self._get_num_jj()
+        Vg_fitp = self.results.vg.vg_fitp
+        Vg_fitm = self.results.vg.vg_fitm
 
         plot_IV_func(
             self._get_i_data(),
             self._get_v_data(),
             self._build_fit_result_array(),
             curve_type,
-            self.V_g,
             self.filename,
             self.file_path,
             Rsg_p,
@@ -686,6 +689,8 @@ class IVDataProcess:
             Vg_optimal,
             num_JJ,
             linestyle,
+            Vg_fitp,
+            Vg_fitm,
             save_fig,
         )
         return None
