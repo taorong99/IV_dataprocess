@@ -58,17 +58,39 @@ def get_Ic_spread_func(curve_type: str, segms: list, V_g: float, sigma: float=0.
     minarg = minargs[0][0]
     
     actual_Vg, _ = get_Vg_func(curve_type, segms)
-    # 连续3个点小于V_g/3才有效, 是否要考虑绝对值防止负阻?
-    maxarg = len(V_diff) - 1
-    for n in range(minarg, len(V_diff) - 3):
-        if V_diff[n] < V_g / 3 and V_diff[n + 1] < V_g / 3 and V_diff[n + 2] < V_g / 3 and abs(V[n] - actual_Vg) < actual_Vg / 4:
-            maxarg = n
-            break 
+    # # 连续3个点小于V_g/3才有效, 是否要考虑绝对值防止负阻?
+    # maxarg = len(V_diff) - 1
+    # for n in range(minarg, len(V_diff) - 3):
+    #     if V_diff[n] < V_g / 3 and V_diff[n + 1] < V_g / 3 and V_diff[n + 2] < V_g / 3 and abs(V[n] - actual_Vg) < actual_Vg / 4:
+    #         maxarg = n
+    #         break 
 
-    if actual_Vg != 0.0:
-        Vg_index = int(np.argmin(abs(V - actual_Vg)))
-        if maxarg > Vg_index:
-            maxarg = Vg_index
+    # if actual_Vg != 0.0:
+    #     Vg_index = int(np.argmin(abs(V - actual_Vg)))
+    #     if maxarg > Vg_index:
+    #         maxarg = Vg_index
+
+    # 用回滞段电压判断结阵跳变区间的终点。回滞段和上升段连续3个点的电压差值小于V_g或者actual_Vg/40，则认为是跳变区间的终点。
+    # 多数实验里上升段和回滞段的电流点相同, 但这里仍用线性插值, 兼容两段扫描电流点不完全一致的情况。
+
+    maxarg = len(V_diff) - 1
+    if len(segms) > 1:
+        I_hyst = np.asarray(segms[1]['I'])
+        V_hyst = np.asarray(segms[1]['V'])
+        if len(I_hyst) >= 2 and len(V_hyst) >= 2:
+            sort_index = np.argsort(I_hyst)
+            I_hyst_sorted = I_hyst[sort_index]
+            V_hyst_sorted = V_hyst[sort_index]
+            I_hyst_unique, unique_index = np.unique(I_hyst_sorted, return_index=True)
+            V_hyst_unique = V_hyst_sorted[unique_index]
+
+            if len(I_hyst_unique) >= 2:
+                V_hyst_interp = np.interp(I, I_hyst_unique, V_hyst_unique, left=np.nan, right=np.nan)
+                V_to_hyst_diff = np.abs(V - V_hyst_interp)
+                for n in range(minarg, len(V_to_hyst_diff) - 2):
+                    if np.all(V_to_hyst_diff[n:n + 3] < V_g) or np.all(V_to_hyst_diff[n:n + 3] < actual_Vg / 40):
+                        maxarg = n
+                        break
             
     V_diff_arr = np.diff(V[minarg:maxarg + 1]).flatten()
     if len(V_diff_arr) == 0:
