@@ -1,5 +1,28 @@
 import numpy as np
 
+CURRENT_DUPLICATE_TOLERANCE = 1e-9  # 删除重复数据的电流阈值
+
+
+def _trim_segment_endpoint_repeats(segment: dict, tolerance: float = CURRENT_DUPLICATE_TOLERANCE) -> dict:
+    """删除单个分段首尾因重复采样产生的连续重复电流点。"""
+    I = segment['I']
+    V = segment['V']
+
+    start = 0
+    end = len(I)
+
+    # 首端重复时保留最后一个重复点, 防止后续差分出现 dI = 0。
+    while start + 1 < end and abs(I[start + 1] - I[start]) < tolerance:
+        start += 1
+
+    # 末端重复时保留最前一个重复点, 防止后续差分出现 dI = 0。
+    while end - 2 >= start and abs(I[end - 1] - I[end - 2]) < tolerance:
+        end -= 1
+
+    segment['I'] = I[start:end].copy()
+    segment['V'] = V[start:end].copy()
+    return segment
+
 def IVdata_split_4_segments_func(I_data: np.ndarray, V_data: np.ndarray) -> list[dict, dict, dict, dict]:
     """把原始的连续IV曲线数据划分为四段(上升段, 下降到零段, 下降段, 上升到零段).
 
@@ -41,4 +64,6 @@ def IVdata_split_4_segments_func(I_data: np.ndarray, V_data: np.ndarray) -> list
         decres_seg['I'], decres_seg['V'] = I[:down+1].copy(), V[:down+1].copy()
         incres_to_zero_seg['I'], incres_to_zero_seg['V'] = I[down:zero_index+1].copy(), V[down:zero_index+1].copy()
 
-    return [incres_seg, decres_to_zero_seg, decres_seg, incres_to_zero_seg]
+    segments = [incres_seg, decres_to_zero_seg, decres_seg, incres_to_zero_seg]
+    segments_new = [_trim_segment_endpoint_repeats(segment) for segment in segments]
+    return segments_new
