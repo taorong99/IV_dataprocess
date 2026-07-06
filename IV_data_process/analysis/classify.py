@@ -41,6 +41,10 @@ def classify_JJo_JJs(I_data: np.ndarray, V_data: np.ndarray, V_g: float, segms: 
     R0 =  abs(linregress(I[0:4], V[0:4]).slope) # 绝对值防止噪声导致的负斜率.
     Rm =  linregress(I[-4:], V[-4:]).slope
 
+    # 默认JJs的电阻不会小于0.5Ω
+    if Rm < 0.5:
+        return 'JJo'
+
     # 如果差分电阻最大的4个点的平均值在3倍标准差以内, 并且Rm和R0的差值较小, 则认为是JJo.
     # 虽然有bug, 但是实验测试精度决定了数据分析精度.
     if (np.mean(np.sort(R_diff)[-4:]) < R_diff_avg + 3*R_diff_std) and (Rm/R0 < 3.0):
