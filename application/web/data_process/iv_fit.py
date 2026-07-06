@@ -31,7 +31,7 @@ def _round_array_to_int(values, scale):
     """按固定存储单位缩放数组，并转成 JSON 中更省空间的整数列表。"""
     if values is None:
         return []
-    return np.round(np.asarray(values) * scale).astype(int).tolist()
+    return np.round(np.asarray(values) * scale).astype(np.int64).tolist()
 
 
 def _round_value_to_int(value, scale):
