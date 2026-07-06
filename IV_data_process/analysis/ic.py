@@ -10,16 +10,18 @@ def get_phi_halfpi(I: np.ndarray, V: np.ndarray, curve_type: str) -> list:
 
     Returns:
         index_and_phi(list): 一个列表, 第一个元素是转角接近90度的点的索引, 第二个元素是该点的转角值(单位:弧度).
-    """   
+    """
+    I = abs(I)
+    V = abs(V)
     V_diff = abs(np.diff(V))
     if curve_type == 'JJa':
-        I_diff = abs(np.diff(I)) * 1000.0
+        I_diff = abs(np.diff(I)) #* 1000.0
     else:
         I_diff = abs(np.diff(I))
     R_diff = V_diff / (I_diff + 1e-09) + 1e-09
     R_0 = abs(V / (I + 1e-09)) + 1e-09
     phi = np.pi + np.arctan(1 / R_diff) - np.arctan(1 / R_0[0:-1])
-    phi = (phi + np.pi) % (2 * np.pi) - np.pi
+    # phi = (phi + np.pi) % (2 * np.pi) - np.pi # 如果起始点的抖动，正好让phi到pi/2+2pi, 就会有问题
     phi_diff90 = abs(abs(phi - np.pi / 2))
     index_halfpi = np.argmin(phi_diff90)
     return [index_halfpi, phi[index_halfpi]]
