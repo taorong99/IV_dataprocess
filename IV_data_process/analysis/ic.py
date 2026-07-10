@@ -38,9 +38,30 @@ def get_Ic_func(curve_type: str, I_data: np.ndarray, V_data: np.ndarray, n_convo
     phi_seg = Ic_seg.copy()
     
     for n, seg in enumerate(IV_segments):
-        if (curve_type == 'JJu' or curve_type == 'JJa') and (n == 1 or n == 3):
-            Ic_seg[n] = Ic_seg[n - 1]
-            continue
+        if n == 1 or n == 3: # 回滞段的数据提取Ic需要根据曲线类型决定
+            if curve_type == 'JJu' or curve_type == 'JJa': # 本征结Ic回滞段无法提取
+                Ic_seg[n] = Ic_seg[n - 1]
+                phi_seg[n] = phi_seg[n - 1]
+                continue
+            if curve_type == 'JJo' or curve_type == 'JJs': # 需要通过计算回滞电压避免临界阻尼的情况
+                I_hyst = np.asarray(seg['I'])
+                V_hyst = np.asarray(seg['V'])
+                I_sweep = np.asarray(IV_segments[n - 1]['I'])
+                V_sweep = np.asarray(IV_segments[n - 1]['V'])
+                if len(I_hyst) >= 2 and len(V_hyst) >= 2 and len(I_sweep) > 0:
+                    sort_index = np.argsort(I_hyst)
+                    I_hyst_sorted = I_hyst[sort_index]
+                    V_hyst_sorted = V_hyst[sort_index]
+                    I_hyst_unique, unique_index = np.unique(I_hyst_sorted, return_index=True) 
+                    V_hyst_unique = V_hyst_sorted[unique_index]
+                    if len(I_hyst_unique) >= 2: #线性插值计算回滞电压
+                        V_hyst_interp = np.interp(I_sweep, I_hyst_unique, V_hyst_unique, left=np.nan, right=np.nan)
+                        V_hyst_diff = np.abs(V_sweep - V_hyst_interp)
+                        V_hyst_diff = V_hyst_diff[np.isfinite(V_hyst_diff)]
+                        if np.count_nonzero(V_hyst_diff > 0.5e-3) >= 2: # 超过0.5mV的点超过2个, 认为是临界阻尼
+                            Ic_seg[n] = Ic_seg[n - 1]
+                            phi_seg[n] = phi_seg[n - 1]
+                            continue
         I, V = (seg['I'], seg['V'])
         if len(I) <= 2:
             continue
