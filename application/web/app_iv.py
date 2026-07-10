@@ -372,6 +372,69 @@ def _fallback_process_one_by_one(input_folder, output_folder):
             results[filename] = []
     return results
 
+def _input_files_for_iv_fit(input_folder):
+    """收集本轮需要参与 IV 拟合的原始输入文件名。
+
+    Web 端的拟合函数会遍历输入目录中的普通文件。这里需要先排除历史异常中断
+    可能残留在输入目录中的 PNG/JSON 派生文件，避免把旧结果文件当成原始数据处理。
+
+    Args:
+        input_folder (str): 当前用户、当前数据集对应的输入目录。
+
+    Returns:
+        list[str]: 原始输入文件名列表，不包含目录和已知的结果派生文件。
+    """
+    generated_suffixes = (".png", ".jpg", ".jpeg", ".json")
+    input_files = []
+    for filename in os.listdir(input_folder):
+        file_path = os.path.join(input_folder, filename)
+        if not os.path.isfile(file_path):
+            continue
+        if filename.lower().endswith(generated_suffixes):
+            continue
+        input_files.append(filename)
+    return input_files
+
+def _cleanup_previous_iv_results(input_files, input_folder, output_folder):
+    """清理本轮拟合文件对应的旧 PNG/JSON 派生结果。
+
+    当后端算法更新后，同一个原始文件的曲线类型可能从 JJa/JJs 变成 JJu/JJo。
+    如果不先删除旧的 Ic spread 图片和 JSON，历史 results 目录中的残留文件仍会被
+    Web 端扫描并展示，导致 JJu/JJo 看起来也有 Ic spread 图。
+
+    Args:
+        input_files (list[str]): 本轮要处理的原始输入文件名。
+        input_folder (str): 输入目录。这里也会清理异常中断时残留的派生文件。
+        output_folder (str): 结果目录。这里保存前端历史记录实际展示的结果文件。
+
+    Returns:
+        int: 成功删除的旧派生文件数量。
+    """
+    deleted_count = 0
+    for input_file in input_files:
+        base_name = os.path.splitext(input_file)[0]
+        # 只删除固定后缀的派生结果，避免误删名称相近的其他原始数据文件。
+        derived_filenames = (
+            base_name + ".png",
+            base_name + "_fit.png",
+            base_name + "_fit.json",
+            base_name + "_Ic_spread.png",
+            base_name + "_Ic_spread.json",
+            base_name + "_Ic_spread_JJs.png",
+        )
+        for filename in derived_filenames:
+            for folder in (input_folder, output_folder):
+                file_path = os.path.join(folder, filename)
+                if not os.path.isfile(file_path):
+                    continue
+                try:
+                    os.remove(file_path)
+                    deleted_count += 1
+                    logger.info(f"已清理旧IV结果文件: {file_path}")
+                except OSError as e:
+                    logger.warning(f"清理旧IV结果文件失败 {file_path}: {e}")
+    return deleted_count
+
 def process_iv_data(input_folder, output_folder):
     """
     使用新的iv_fit函数批量处理IV数据
@@ -386,7 +449,12 @@ def process_iv_data(input_folder, output_folder):
             logger.warning("iv_fit模块不可用，使用原有的process_data函数逐个处理")
             return _fallback_process_one_by_one(input_folder, output_folder)
         
-        # 记录处理前input_folder中的文件
+        input_files = _input_files_for_iv_fit(input_folder)
+        deleted_count = _cleanup_previous_iv_results(input_files, input_folder, output_folder)
+        if deleted_count:
+            logger.info(f"本轮拟合前已清理 {deleted_count} 个旧IV结果文件")
+
+        # 记录处理前input_folder中的文件。旧派生文件已清理，后续差集只代表本轮新生成结果。
         original_files = set(os.listdir(input_folder))
         logger.info(f"开始批量处理IV数据，文件夹: {input_folder}，文件数量: {len(original_files)}")
         
