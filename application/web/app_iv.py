@@ -81,6 +81,10 @@ DEFAULT_USER = "默认用户"
 DATASET_META_FILENAME = ".datasets_meta.json"
 STATIC_JS_CACHE_MAX_AGE = 31536000  # 1年；JS URL 带版本号后可以安全使用长缓存
 RESULT_FILE_CACHE_MAX_AGE = 7 * 24 * 60 * 60  # 7天；结果文件用 mtime 版本号控制更新
+# Web 工具输出文件名禁止使用的字符，和 Windows/Linux 路径安全规则保持一致。
+TOOL_OUTPUT_INVALID_CHARS = set('<>:"/\\|?*')
+# 输入文件收集时需要排除的派生结果后缀，避免把历史 PNG/JSON 结果当作原始数据。
+GENERATED_RESULT_SUFFIXES = (".png", ".jpg", ".jpeg", ".json")
 WEB_JS_FILES = (
     "js/utils.js",
     "js/api.js",
@@ -131,6 +135,47 @@ def _result_file_url(username, dataset, filename):
     if not version:
         return url
     return f"{url}?v={version}"
+
+def _validate_tool_output_filename(name):
+    """校验工具输出文件名主体，并返回补充 `.png` 后的真实文件名。
+
+    Web 工具弹窗只允许用户输入文件名主体，不允许输入扩展名或路径。
+    这里在后端再次校验，避免绕过前端校验后写入非法路径或异常文件名。
+    """
+    filename_stem = "" if name is None else str(name).strip()
+    if not filename_stem:
+        raise ValueError("输出文件名不能为空")
+    if "." in filename_stem:
+        raise ValueError("输出文件名不能包含点号，后台会自动补充 .png")
+    if any(not char.isprintable() for char in filename_stem):
+        raise ValueError("输出文件名不能包含控制字符")
+
+    invalid_chars = sorted(set(filename_stem) & TOOL_OUTPUT_INVALID_CHARS)
+    if invalid_chars:
+        invalid_text = " ".join(invalid_chars)
+        raise ValueError(f"输出文件名包含非法字符: {invalid_text}")
+
+    return f"{filename_stem}.png"
+
+def _dataset_result_dir(username, dataset):
+    """返回指定用户、指定数据集对应的 results 目录绝对路径。"""
+    dataset_dir = os.path.abspath(os.path.join(RESULTS_FOLDER, username, dataset))
+    results_root = os.path.abspath(RESULTS_FOLDER)
+    if os.path.commonpath([results_root, dataset_dir]) != results_root:
+        raise ValueError("结果目录路径非法")
+    return dataset_dir
+
+def _tool_result_path(username, dataset, filename):
+    """返回工具输出图片的绝对路径，并确保路径仍位于当前数据集 results 目录内。"""
+    dataset_dir = _dataset_result_dir(username, dataset)
+    file_path = os.path.abspath(os.path.join(dataset_dir, filename))
+    if os.path.commonpath([dataset_dir, file_path]) != dataset_dir:
+        raise ValueError("输出文件路径非法")
+    return file_path
+
+def _tool_result_url(username, dataset, filename):
+    """返回工具输出图片对应的带 mtime 版本号 URL。"""
+    return _result_file_url(username, dataset, filename)
 
 def _related_json_filename(image_filename):
     """返回 PNG 图对应的 ECharts JSON 文件名，没有对应关系时返回 None。"""
@@ -384,16 +429,26 @@ def _input_files_for_iv_fit(input_folder):
     Returns:
         list[str]: 原始输入文件名列表，不包含目录和已知的结果派生文件。
     """
-    generated_suffixes = (".png", ".jpg", ".jpeg", ".json")
     input_files = []
     for filename in os.listdir(input_folder):
         file_path = os.path.join(input_folder, filename)
         if not os.path.isfile(file_path):
             continue
-        if filename.lower().endswith(generated_suffixes):
+        if filename.lower().endswith(GENERATED_RESULT_SUFFIXES):
             continue
         input_files.append(filename)
     return input_files
+
+def _list_input_data_files(username, dataset):
+    """列出当前用户、当前数据集中的原始输入文件名。
+
+    该函数供后续 Web 工具复用，只返回 inputs 目录下的普通原始数据文件，
+    排除 PNG/JSON 等派生结果文件，避免工具把历史输出当作输入数据。
+    """
+    input_folder = os.path.join(INPUTS_FOLDER, username, dataset)
+    if not os.path.isdir(input_folder):
+        return []
+    return _input_files_for_iv_fit(input_folder)
 
 def _cleanup_previous_iv_results(input_files, input_folder, output_folder):
     """清理本轮拟合文件对应的旧 PNG/JSON 派生结果。
@@ -775,6 +830,32 @@ def get_upload_progress():
     if upload_id in upload_progress:
         return jsonify(upload_progress[upload_id])
     return jsonify({"progress": 0, "status": "unknown"})
+
+@app.route('/tools/check-output-file', methods=['POST'])
+def check_tool_output_file():
+    """检查当前数据集 results 目录下是否存在同名工具输出 PNG。"""
+    payload = request.get_json(silent=True) or request.form
+    username = (payload.get("username") or DEFAULT_USER).strip()
+    dataset = (payload.get("dataset") or "").strip()
+    output_filename = (payload.get("output_filename") or "").strip()
+
+    if not username or not dataset:
+        return jsonify({"success": False, "message": "用户名或数据集不能为空"})
+
+    try:
+        filename = _validate_tool_output_filename(output_filename)
+        file_path = _tool_result_path(username, dataset, filename)
+    except ValueError as e:
+        logger.warning(f"工具输出文件检查参数非法: {e}")
+        return jsonify({"success": False, "message": str(e)})
+
+    exists = os.path.isfile(file_path)
+    return jsonify({
+        "success": True,
+        "exists": exists,
+        "filename": filename,
+    })
+
 # 执行拟合操作
 @app.route('/process', methods=['POST'])
 def process_files():
