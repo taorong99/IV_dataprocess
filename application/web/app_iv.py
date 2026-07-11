@@ -4,6 +4,7 @@ import time
 import re
 import logging
 import json
+from collections import Counter
 from logging.handlers import RotatingFileHandler
 import matplotlib
 matplotlib.use('Agg')
@@ -85,6 +86,7 @@ RESULT_FILE_CACHE_MAX_AGE = 7 * 24 * 60 * 60  # 7天；结果文件用 mtime 版
 TOOL_OUTPUT_INVALID_CHARS = set('<>:"/\\|?*')
 # 输入文件收集时需要排除的派生结果后缀，避免把历史 PNG/JSON 结果当作原始数据。
 GENERATED_RESULT_SUFFIXES = (".png", ".jpg", ".jpeg", ".json")
+PREFILL_IC_UNITS = ("nA", "uA", "mA", "A")
 WEB_JS_FILES = (
     "js/utils.js",
     "js/api.js",
@@ -176,6 +178,30 @@ def _tool_result_path(username, dataset, filename):
 def _tool_result_url(username, dataset, filename):
     """返回工具输出图片对应的带 mtime 版本号 URL。"""
     return _result_file_url(username, dataset, filename)
+
+def _current_unit_multiplier(unit):
+    """返回电流单位换算到 A 的倍率。"""
+    unit_text = _normalize_current_unit(unit) or "nA"
+    unit_map = {
+        "A": 1.0,
+        "mA": 1e-3,
+        "uA": 1e-6,
+        "nA": 1e-9,
+        "pA": 1e-12,
+    }
+    return unit_map.get(unit_text, 1e-9)
+
+def _normalize_current_unit(unit):
+    """规范化 JSON 或前端使用的电流单位文本。"""
+    unit_text = (unit or "").strip()
+    if unit_text == "μA":
+        return "uA"
+    return unit_text if unit_text in ("pA", "nA", "uA", "mA", "A") else None
+
+def _normalize_prefill_ic_unit(unit):
+    """把绘图电流单位规范化为 Jc 预填弹窗可选择的单位。"""
+    unit_text = _normalize_current_unit(unit)
+    return unit_text if unit_text in PREFILL_IC_UNITS else None
 
 def _related_json_filename(image_filename):
     """返回 PNG 图对应的 ECharts JSON 文件名，没有对应关系时返回 None。"""
@@ -449,6 +475,50 @@ def _list_input_data_files(username, dataset):
     if not os.path.isdir(input_folder):
         return []
     return _input_files_for_iv_fit(input_folder)
+
+def _extract_single_ic_from_fit_json(json_path):
+    """从单个 `_fit.json` 结果文件中提取用于 Jc 预填的 Ic。
+
+    Jc 预填只使用已经完成拟合的 JJu/JJo 结果，跳过 JJa/JJs 和 R 等
+    不适合直接用于单结 Jc 拟合的曲线类型。返回的 Ic 先统一为 A，
+    具体预填显示单位由接口根据有效 JSON 中最常见的绘图单位决定。
+    """
+    try:
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        iv_chart = data.get("chart", {}).get("iv", {})
+        aux = iv_chart.get("aux", {})
+        curve_type = aux.get("curve_type")
+        if curve_type not in ("JJu", "JJo"):
+            return None, None, None
+
+        storage_unit = data.get("storage_unit", {})
+        current_multiplier = _current_unit_multiplier(storage_unit.get("y_i_unit"))
+        ic_candidates = []
+        for key in ("ic_pos", "ic_neg"):
+            value = aux.get(key)
+            if value is None:
+                continue
+            try:
+                abs_value = abs(float(value) * current_multiplier)
+            except (TypeError, ValueError):
+                continue
+            ic_candidates.append(abs_value)
+
+        if not ic_candidates:
+            return None, None, "未提取到有效 Ic"
+
+        ic_value = max(ic_candidates)
+        if ic_value <= 0:
+            # Ic+ 和 Ic- 都为 0 的结果不适合预填，静默跳过。
+            return None, None, None
+
+        axis_unit = data.get("axis_unit", {})
+        prefill_unit = _normalize_prefill_ic_unit(axis_unit.get("y_i_unit"))
+        return ic_value, prefill_unit, None
+    except Exception as e:
+        return None, None, str(e)
 
 def _cleanup_previous_iv_results(input_files, input_folder, output_folder):
     """清理本轮拟合文件对应的旧 PNG/JSON 派生结果。
@@ -854,6 +924,53 @@ def check_tool_output_file():
         "success": True,
         "exists": exists,
         "filename": filename,
+    })
+
+@app.route('/tools/jc-fit/prefill', methods=['GET'])
+def prefill_jc_fit():
+    """从当前数据集已有 `_fit.json` 结果中提取 Ic，用于预填 Jc 拟合表格。"""
+    username = request.args.get("username", DEFAULT_USER).strip()
+    dataset = request.args.get("dataset", "").strip()
+
+    if not username or not dataset:
+        return jsonify({"success": False, "message": "用户名或数据集不能为空"})
+
+    result_folder = _dataset_result_dir(username, dataset)
+    ic_values = []
+    warnings = []
+
+    if not os.path.isdir(result_folder):
+        return jsonify({
+            "success": True,
+            "ic_values": [],
+            "ic_unit": "uA",
+            "warnings": [],
+        })
+
+    fit_json_files = sorted(
+        filename for filename in os.listdir(result_folder)
+        if filename.lower().endswith("_fit.json")
+        and os.path.isfile(os.path.join(result_folder, filename))
+    )
+
+    for filename in fit_json_files:
+        json_path = os.path.join(result_folder, filename)
+        ic_value, prefill_unit, warning = _extract_single_ic_from_fit_json(json_path)
+        if ic_value is not None:
+            ic_values.append((ic_value, prefill_unit))
+        if warning:
+            warnings.append(f"{filename}: {warning}")
+
+    unit_counter = Counter(unit for _, unit in ic_values if unit)
+    ic_unit = unit_counter.most_common(1)[0][0] if unit_counter else "uA"
+    ic_multiplier = _current_unit_multiplier(ic_unit)
+    converted_ic_values = sorted(value / ic_multiplier for value, _ in ic_values)
+
+    return jsonify({
+        "success": True,
+        "ic_values": converted_ic_values,
+        "ic_unit": ic_unit,
+        "warnings": warnings,
     })
 
 # 执行拟合操作
