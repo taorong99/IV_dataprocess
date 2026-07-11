@@ -4,6 +4,7 @@ import time
 import re
 import logging
 import json
+import math
 from collections import Counter
 from logging.handlers import RotatingFileHandler
 import matplotlib
@@ -33,6 +34,8 @@ except ImportError as e:
     print(f"警告: 无法导入iv_fit模块: {e}")
     print("将使用原有的process_data函数作为备用")
     IV_FIT_AVAILABLE = False
+
+from IV_data_process.tools import fit_jc, plot_jc_fit
 
 def custom_secure_filename(filename):
     """
@@ -202,6 +205,61 @@ def _normalize_prefill_ic_unit(unit):
     """把绘图电流单位规范化为 Jc 预填弹窗可选择的单位。"""
     unit_text = _normalize_current_unit(unit)
     return unit_text if unit_text in PREFILL_IC_UNITS else None
+
+def _payload_list_value(payload, key):
+    """兼容 JSON 数组、FormData 重复字段和 JSON 字符串数组。"""
+    if isinstance(payload, dict):
+        return payload.get(key)
+
+    values = payload.getlist(key)
+    if len(values) > 1:
+        return values
+    return payload.get(key)
+
+def _parse_positive_number_list(raw_values, field_name):
+    """解析正数列表，返回 `(values, error_message)` 供接口直接反馈前端。"""
+    if raw_values is None:
+        return [], f"{field_name} 不能为空"
+
+    if isinstance(raw_values, str):
+        text = raw_values.strip()
+        if not text:
+            items = []
+        elif text.startswith("["):
+            try:
+                items = json.loads(text)
+            except json.JSONDecodeError as e:
+                return [], f"{field_name} 不是有效的 JSON 数组"
+        else:
+            items = [item for item in re.split(r"[\s,]+", text) if item]
+    elif isinstance(raw_values, (list, tuple)):
+        items = raw_values
+    else:
+        return [], f"{field_name} 必须是数组"
+
+    values = []
+    for item in items:
+        try:
+            value = float(item)
+        except (TypeError, ValueError):
+            return [], f"{field_name} 包含非数字值"
+        if not math.isfinite(value) or value <= 0:
+            return [], f"{field_name} 必须全部为正数"
+        values.append(value)
+
+    return values, None
+
+def _parse_bool(value, default=False):
+    """解析 JSON/FormData 中的布尔值。"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "y", "on")
+    return default
 
 def _related_json_filename(image_filename):
     """返回 PNG 图对应的 ECharts JSON 文件名，没有对应关系时返回 None。"""
@@ -972,6 +1030,94 @@ def prefill_jc_fit():
         "ic_unit": ic_unit,
         "warnings": warnings,
     })
+
+@app.route('/tools/jc-fit', methods=['POST'])
+def create_jc_fit_plot():
+    """根据前端参数执行 Jc 拟合，并在当前数据集 results 目录生成 PNG。"""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = request.form
+
+    username = (payload.get("username") or DEFAULT_USER).strip()
+    dataset = (payload.get("dataset") or "").strip()
+    output_filename = (payload.get("output_filename") or "").strip()
+    title = (payload.get("title") or "").strip()
+    overwrite = _parse_bool(payload.get("overwrite", False))
+
+    if not username or not dataset:
+        return jsonify({"success": False, "message": "用户名或数据集不能为空"})
+
+    try:
+        filename = _validate_tool_output_filename(output_filename)
+        shape_text = (payload.get("junction_shape") or "").strip()
+        shape_map = {
+            "方结": "square",
+            "圆结": "circle",
+            "square": "square",
+            "circle": "circle",
+        }
+        if shape_text not in shape_map:
+            return jsonify({"success": False, "message": "结类型只支持方结或圆结"})
+        junction_shape = shape_map[shape_text]
+
+        sizes_um, sizes_error = _parse_positive_number_list(
+            _payload_list_value(payload, "sizes_um"), "结尺寸"
+        )
+        if sizes_error:
+            return jsonify({"success": False, "message": sizes_error})
+
+        ic_values, ic_error = _parse_positive_number_list(
+            _payload_list_value(payload, "ic_values"), "Ic"
+        )
+        if ic_error:
+            return jsonify({"success": False, "message": ic_error})
+
+        if len(sizes_um) != len(ic_values):
+            raise ValueError("结尺寸和 Ic 数量必须一致")
+        if len(sizes_um) < 2:
+            raise ValueError("Jc 拟合至少需要 2 组有效数据")
+
+        ic_unit = _normalize_prefill_ic_unit(payload.get("ic_unit", "A"))
+        if not ic_unit:
+            raise ValueError("Ic 单位只支持 nA、uA、mA、A")
+        ic_multiplier = _current_unit_multiplier(ic_unit)
+        ic_values_a = [value * ic_multiplier for value in ic_values]
+
+        result_folder = _dataset_result_dir(username, dataset)
+        os.makedirs(result_folder, exist_ok=True)
+        file_path = _tool_result_path(username, dataset, filename)
+
+        if os.path.exists(file_path) and not overwrite:
+            return jsonify({
+                "success": False,
+                "conflict": True,
+                "message": "同名图片已存在",
+                "filename": filename,
+            })
+
+        fit_result = fit_jc(sizes_um, ic_values_a, junction_shape)
+        fig = plot_jc_fit(
+            sizes_um,
+            ic_values_a,
+            fit_result,
+            title=title or None,
+            save_path=file_path,
+            show=False,
+        )
+        if fig is not None:
+            plt.close(fig)
+
+        return jsonify({
+            "success": True,
+            "filename": filename,
+            "img_url": _tool_result_url(username, dataset, filename),
+        })
+    except ValueError as e:
+        logger.warning(f"Jc 拟合参数非法: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    except Exception as e:
+        logger.exception(f"Jc 拟合图片生成失败: {e}")
+        return jsonify({"success": False, "message": f"Jc 拟合图片生成失败: {e}"})
 
 # 执行拟合操作
 @app.route('/process', methods=['POST'])
