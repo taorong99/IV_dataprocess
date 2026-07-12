@@ -159,3 +159,58 @@ async function deleteToolResultFile(username, dataset, filename) {
     body: fd
   });
 }
+
+// 检查工具输出图片文件名是否已在当前数据集 results 中存在
+async function checkToolOutputFile(username, dataset, outputFilename) {
+  return await fetchJSON(`${API_BASE}/tools/check-output-file`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      username,
+      dataset,
+      output_filename: outputFilename
+    })
+  });
+}
+
+// 获取 Jc 拟合弹窗的 Ic 预填数据
+async function getJcFitPrefill(username, dataset) {
+  const encodedUsername = encodeURIComponent(username);
+  const encodedDataset = encodeDatasetName(dataset);
+  return await fetchJSON(
+    `${API_BASE}/tools/jc-fit/prefill?username=${encodedUsername}&dataset=${encodedDataset}`
+  );
+}
+
+// 提交 Jc 拟合参数并生成结果图片
+async function createJcFitPlot(params) {
+  return await fetchJSON(`${API_BASE}/tools/jc-fit`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(params)
+  });
+}
+
+// 提交多 IV 曲线绘图参数并生成结果图片
+async function createMultiIvPlot(params) {
+  return await fetchJSON(`${API_BASE}/tools/multi-iv-plot`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(params)
+  });
+}
+
+// 获取当前数据集可供工具选择的原始输入文件列表
+async function getToolInputFiles(username, dataset) {
+  const encodedUsername = encodeURIComponent(username);
+  const encodedDataset = encodeDatasetName(dataset);
+  return await fetchJSON(
+    `${API_BASE}/tools/input-files?username=${encodedUsername}&dataset=${encodedDataset}`
+  );
+}

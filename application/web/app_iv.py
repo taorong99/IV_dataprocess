@@ -1116,6 +1116,27 @@ def check_tool_output_file():
         "filename": filename,
     })
 
+@app.route('/tools/input-files', methods=['GET'])
+def get_tool_input_files():
+    """返回当前数据集可供 Web 绘图工具选择的原始输入文件。"""
+    username = request.args.get("username", DEFAULT_USER).strip()
+    dataset = request.args.get("dataset", "").strip()
+
+    if not username or not dataset:
+        return jsonify({"success": False, "message": "用户名或数据集不能为空"})
+
+    try:
+        return jsonify({
+            "success": True,
+            "files": _list_input_data_files(username, dataset),
+        })
+    except ValueError as e:
+        logger.warning(f"工具输入文件列表参数非法: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    except Exception as e:
+        logger.exception(f"获取工具输入文件列表失败: {e}")
+        return jsonify({"success": False, "message": f"获取工具输入文件列表失败: {e}"})
+
 @app.route('/tools/jc-fit/prefill', methods=['GET'])
 def prefill_jc_fit():
     """从当前数据集已有 `_fit.json` 结果中提取 Ic，用于预填 Jc 拟合表格。"""
