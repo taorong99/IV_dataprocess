@@ -35,7 +35,7 @@ except ImportError as e:
     print("将使用原有的process_data函数作为备用")
     IV_FIT_AVAILABLE = False
 
-from IV_data_process.tools import fit_jc, plot_jc_fit
+from IV_data_process.tools import fit_jc, plot_jc_fit, plot_multi_iv_curves
 
 def custom_secure_filename(filename):
     """
@@ -260,6 +260,78 @@ def _parse_bool(value, default=False):
     if isinstance(value, str):
         return value.strip().lower() in ("1", "true", "yes", "y", "on")
     return default
+
+def _parse_filename_list(raw_values):
+    """解析前端传入的文件名列表，返回 `(filenames, error_message)`。
+
+    支持 JSON 数组、FormData 重复字段，以及包含 JSON 数组的字符串。普通字符串会被
+    视为单个文件名，避免按空格拆分时误伤带空格的真实文件名。
+    """
+    if raw_values is None:
+        return [], "请选择要绘制的文件"
+
+    if isinstance(raw_values, str):
+        text = raw_values.strip()
+        if not text:
+            return [], "请选择要绘制的文件"
+        if text.startswith("["):
+            try:
+                items = json.loads(text)
+            except json.JSONDecodeError:
+                return [], "文件列表不是有效的 JSON 数组"
+        else:
+            items = [text]
+    elif isinstance(raw_values, (list, tuple)):
+        items = raw_values
+    else:
+        return [], "文件列表必须是数组"
+
+    filenames = []
+    for item in items:
+        filename = str(item).strip()
+        if not filename:
+            continue
+        filenames.append(filename)
+
+    if not filenames:
+        return [], "请选择要绘制的文件"
+    return filenames, None
+
+def _read_multi_iv_curve_from_input_file(input_folder, filename):
+    """读取单个输入文件的前两列，并转换为多 IV 绘图需要的 I/V 数组。
+
+    Args:
+        input_folder (str): 当前数据集的 inputs 文件夹路径。
+        filename (str): 已通过数据集文件列表校验的原始文件名。
+
+    Returns:
+        dict: 包含 `I` 和 `V` 两个一维数组的字典。
+
+    Raises:
+        ValueError: 文件列数不足，或前两列没有可用数值数据时抛出。
+    """
+    file_path = os.path.abspath(os.path.join(input_folder, filename))
+    input_root = os.path.abspath(input_folder)
+    if os.path.commonpath([input_root, file_path]) != input_root:
+        raise ValueError(f"文件路径非法: {filename}")
+
+    df = smart_read(file_path, filename)
+    if df.shape[1] < 2:
+        raise ValueError(f"文件 {filename} 列数不足，至少需要两列 I/V 数据")
+
+    # 前两列按现有 IV 数据读取约定解释为 I 和 V；非数值行会被剔除，用于兼容表头。
+    numeric_data = pd.DataFrame({
+        "I": pd.to_numeric(df.iloc[:, 0], errors="coerce"),
+        "V": pd.to_numeric(df.iloc[:, 1], errors="coerce"),
+    }).dropna()
+
+    if numeric_data.empty:
+        raise ValueError(f"文件 {filename} 的前两列没有有效数值数据")
+
+    return {
+        "I": numeric_data["I"].to_numpy(),
+        "V": numeric_data["V"].to_numpy(),
+    }
 
 def _related_json_filename(image_filename):
     """返回 PNG 图对应的 ECharts JSON 文件名，没有对应关系时返回 None。"""
@@ -1118,6 +1190,90 @@ def create_jc_fit_plot():
     except Exception as e:
         logger.exception(f"Jc 拟合图片生成失败: {e}")
         return jsonify({"success": False, "message": f"Jc 拟合图片生成失败: {e}"})
+
+@app.route('/tools/multi-iv-plot', methods=['POST'])
+def create_multi_iv_plot():
+    """根据前端选择的当前数据集文件生成多 IV 曲线 PNG。"""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = request.form
+
+    username = (payload.get("username") or DEFAULT_USER).strip()
+    dataset = (payload.get("dataset") or "").strip()
+    output_filename = (payload.get("output_filename") or "").strip()
+    title = (payload.get("title") or "").strip()
+    show_labels = _parse_bool(payload.get("show_labels", True), default=True)
+    offset_enabled = _parse_bool(payload.get("offset_enabled", False))
+    overwrite = _parse_bool(payload.get("overwrite", False))
+
+    if not username or not dataset:
+        return jsonify({"success": False, "message": "用户名或数据集不能为空"})
+
+    try:
+        filename = _validate_tool_output_filename(output_filename)
+        selected_files, filenames_error = _parse_filename_list(
+            _payload_list_value(payload, "filenames")
+        )
+        if filenames_error:
+            return jsonify({"success": False, "message": filenames_error})
+
+        input_folder = os.path.join(INPUTS_FOLDER, username, dataset)
+        if not os.path.isdir(input_folder):
+            raise ValueError("数据集输入文件夹不存在")
+
+        available_files = set(_list_input_data_files(username, dataset))
+        invalid_files = [
+            selected_file
+            for selected_file in selected_files
+            if selected_file not in available_files
+        ]
+        if invalid_files:
+            raise ValueError(f"文件不属于当前数据集或不存在: {', '.join(invalid_files)}")
+
+        result_folder = _dataset_result_dir(username, dataset)
+        os.makedirs(result_folder, exist_ok=True)
+        file_path = _tool_result_path(username, dataset, filename)
+
+        if os.path.exists(file_path) and not overwrite:
+            return jsonify({
+                "success": False,
+                "conflict": True,
+                "message": "同名图片已存在",
+                "filename": filename,
+            })
+
+        iv_data = [
+            _read_multi_iv_curve_from_input_file(input_folder, selected_file)
+            for selected_file in selected_files
+        ]
+        labels = [
+            os.path.splitext(selected_file)[0]
+            for selected_file in selected_files
+        ] if show_labels else None
+
+        fig = plot_multi_iv_curves(
+            iv_data,
+            title=title or None,
+            labels=labels,
+            offset_enabled=offset_enabled,
+            save_path=file_path,
+            show=False,
+        )
+        if fig is None:
+            return jsonify({"success": False, "message": "多 IV 曲线绘图失败：存在无效 V 数据"})
+        plt.close(fig)
+
+        return jsonify({
+            "success": True,
+            "filename": filename,
+            "img_url": _tool_result_url(username, dataset, filename),
+        })
+    except ValueError as e:
+        logger.warning(f"多 IV 曲线绘图参数非法: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    except Exception as e:
+        logger.exception(f"多 IV 曲线绘图生成失败: {e}")
+        return jsonify({"success": False, "message": f"多 IV 曲线绘图生成失败: {e}"})
 
 # 执行拟合操作
 @app.route('/process', methods=['POST'])
