@@ -90,6 +90,9 @@ TOOL_OUTPUT_INVALID_CHARS = set('<>:"/\\|?*')
 # 输入文件收集时需要排除的派生结果后缀，避免把历史 PNG/JSON 结果当作原始数据。
 GENERATED_RESULT_SUFFIXES = (".png", ".jpg", ".jpeg", ".json")
 PREFILL_IC_UNITS = ("nA", "uA", "mA", "A")
+TOOL_JC_PREFIX = "_tool_jc_"
+TOOL_MULTI_IV_PREFIX = "_tool_multi_iv_"
+TOOL_RESULT_PREFIXES = (TOOL_JC_PREFIX, TOOL_MULTI_IV_PREFIX)
 WEB_JS_FILES = (
     "js/utils.js",
     "js/api.js",
@@ -181,6 +184,40 @@ def _tool_result_path(username, dataset, filename):
 def _tool_result_url(username, dataset, filename):
     """返回工具输出图片对应的带 mtime 版本号 URL。"""
     return _result_file_url(username, dataset, filename)
+
+def _prefixed_tool_filename(filename, prefix):
+    """返回工具图在 results 目录中的真实文件名。"""
+    if filename.startswith(prefix):
+        return filename
+    return f"{prefix}{filename}"
+
+def _is_tool_result_filename(filename):
+    """判断结果文件是否为 Web 独立工具生成的 PNG。"""
+    return filename.startswith(TOOL_RESULT_PREFIXES)
+
+def _display_tool_filename(filename):
+    """去掉工具图内部前缀，返回前端显示用文件名。"""
+    for prefix in TOOL_RESULT_PREFIXES:
+        if filename.startswith(prefix):
+            return filename[len(prefix):]
+    return filename
+
+def _tool_conflict_filenames(display_filename):
+    """返回同一显示文件名可能对应的真实结果文件名。"""
+    return [
+        display_filename,
+        *(f"{prefix}{display_filename}" for prefix in TOOL_RESULT_PREFIXES),
+    ]
+
+def _result_file_sort_key(batch_folder, file_url):
+    """结果图排序规则：普通 IV 图在前，工具图在后；组内按 mtime 升序。"""
+    filename = urllib.parse.unquote(file_url.split("?")[0].rsplit("/", 1)[-1])
+    file_path = os.path.join(batch_folder, filename)
+    try:
+        mtime = os.path.getmtime(file_path)
+    except OSError:
+        mtime = 0
+    return (1 if _is_tool_result_filename(filename) else 0, mtime, filename)
 
 def _current_unit_multiplier(unit):
     """返回电流单位换算到 A 的倍率。"""
@@ -605,6 +642,26 @@ def _list_input_data_files(username, dataset):
     if not os.path.isdir(input_folder):
         return []
     return _input_files_for_iv_fit(input_folder)
+
+def _resolve_input_filename_for_delete(input_folder, requested_filename):
+    """根据前端传入的文件名解析真实的 inputs 源文件名。
+
+    旧前端会把 `xxx_fit.png` 反推成 `xxx.txt`。当真实源文件没有后缀或不是
+    `.txt` 时，这里按文件名主体兜底匹配，避免只删除结果图而漏删源文件。
+    """
+    requested_path = os.path.join(input_folder, requested_filename)
+    if os.path.isfile(requested_path):
+        return requested_filename
+
+    requested_stem = os.path.splitext(requested_filename)[0]
+    for candidate in os.listdir(input_folder):
+        candidate_path = os.path.join(input_folder, candidate)
+        if not os.path.isfile(candidate_path):
+            continue
+        if os.path.splitext(candidate)[0] == requested_stem:
+            return candidate
+
+    return requested_filename
 
 def _extract_single_ic_from_fit_json(json_path):
     """从单个 `_fit.json` 结果文件中提取用于 Jc 预填的 Ic。
@@ -1044,12 +1101,15 @@ def check_tool_output_file():
 
     try:
         filename = _validate_tool_output_filename(output_filename)
-        file_path = _tool_result_path(username, dataset, filename)
+        conflict_paths = [
+            _tool_result_path(username, dataset, candidate)
+            for candidate in _tool_conflict_filenames(filename)
+        ]
     except ValueError as e:
         logger.warning(f"工具输出文件检查参数非法: {e}")
         return jsonify({"success": False, "message": str(e)})
 
-    exists = os.path.isfile(file_path)
+    exists = any(os.path.isfile(file_path) for file_path in conflict_paths)
     return jsonify({
         "success": True,
         "exists": exists,
@@ -1120,7 +1180,8 @@ def create_jc_fit_plot():
         return jsonify({"success": False, "message": "用户名或数据集不能为空"})
 
     try:
-        filename = _validate_tool_output_filename(output_filename)
+        display_filename = _validate_tool_output_filename(output_filename)
+        filename = _prefixed_tool_filename(display_filename, TOOL_JC_PREFIX)
         shape_text = (payload.get("junction_shape") or "").strip()
         shape_map = {
             "方结": "square",
@@ -1158,14 +1219,24 @@ def create_jc_fit_plot():
         result_folder = _dataset_result_dir(username, dataset)
         os.makedirs(result_folder, exist_ok=True)
         file_path = _tool_result_path(username, dataset, filename)
+        conflict_paths = [
+            _tool_result_path(username, dataset, candidate)
+            for candidate in _tool_conflict_filenames(display_filename)
+        ]
 
-        if os.path.exists(file_path) and not overwrite:
+        if any(os.path.exists(path) for path in conflict_paths) and not overwrite:
             return jsonify({
                 "success": False,
                 "conflict": True,
                 "message": "同名图片已存在",
-                "filename": filename,
+                "filename": display_filename,
+                "stored_filename": filename,
             })
+
+        if overwrite:
+            for conflict_path in conflict_paths:
+                if conflict_path != file_path and os.path.isfile(conflict_path):
+                    os.remove(conflict_path)
 
         fit_result = fit_jc(sizes_um, ic_values_a, junction_shape)
         fig = plot_jc_fit(
@@ -1181,7 +1252,8 @@ def create_jc_fit_plot():
 
         return jsonify({
             "success": True,
-            "filename": filename,
+            "filename": display_filename,
+            "stored_filename": filename,
             "img_url": _tool_result_url(username, dataset, filename),
         })
     except ValueError as e:
@@ -1210,7 +1282,8 @@ def create_multi_iv_plot():
         return jsonify({"success": False, "message": "用户名或数据集不能为空"})
 
     try:
-        filename = _validate_tool_output_filename(output_filename)
+        display_filename = _validate_tool_output_filename(output_filename)
+        filename = _prefixed_tool_filename(display_filename, TOOL_MULTI_IV_PREFIX)
         selected_files, filenames_error = _parse_filename_list(
             _payload_list_value(payload, "filenames")
         )
@@ -1234,13 +1307,24 @@ def create_multi_iv_plot():
         os.makedirs(result_folder, exist_ok=True)
         file_path = _tool_result_path(username, dataset, filename)
 
-        if os.path.exists(file_path) and not overwrite:
+        conflict_paths = [
+            _tool_result_path(username, dataset, candidate)
+            for candidate in _tool_conflict_filenames(display_filename)
+        ]
+
+        if any(os.path.exists(path) for path in conflict_paths) and not overwrite:
             return jsonify({
                 "success": False,
                 "conflict": True,
                 "message": "同名图片已存在",
-                "filename": filename,
+                "filename": display_filename,
+                "stored_filename": filename,
             })
+
+        if overwrite:
+            for conflict_path in conflict_paths:
+                if conflict_path != file_path and os.path.isfile(conflict_path):
+                    os.remove(conflict_path)
 
         iv_data = [
             _read_multi_iv_curve_from_input_file(input_folder, selected_file)
@@ -1265,7 +1349,8 @@ def create_multi_iv_plot():
 
         return jsonify({
             "success": True,
-            "filename": filename,
+            "filename": display_filename,
+            "stored_filename": filename,
             "img_url": _tool_result_url(username, dataset, filename),
         })
     except ValueError as e:
@@ -1473,12 +1558,9 @@ def history():
                         if os.path.exists(json_path):
                             json_files[f] = _result_file_url(username, batch, json_filename)
             
-            # 按修改时间排序
             try:
-                files.sort(key=lambda p: os.path.getmtime(os.path.join(
-                    batch_folder,
-                    urllib.parse.unquote(p.split('?')[0].rsplit('/', 1)[-1])
-                )))
+                # 普通 IV 结果图在前，工具图在后；各组内部按修改时间排序。
+                files.sort(key=lambda p: _result_file_sort_key(batch_folder, p))
             except Exception as e:
                 logger.warning(f"排序文件时出错: {e}")
                 files.sort(key=lambda p: p.split('/')[-1].split('?')[0])
@@ -1497,7 +1579,39 @@ def history():
     
     return jsonify(history_data)
 
-# 删除单个文件（同时删除inputs和results中的文件）
+# Web 工具图删除：只删除 results 中的工具 PNG。
+@app.route('/tools/delete-result-file', methods=['POST'])
+def delete_tool_result_file():
+    """只删除 results 中的 Web 工具图，不删除 inputs 原始文件。"""
+    payload = request.get_json(silent=True) or request.form
+    username = (payload.get("username") or "").strip()
+    dataset = (payload.get("dataset") or payload.get("batchname") or "").strip()
+    filename = (payload.get("filename") or "").strip()
+
+    if not username or not dataset or not filename:
+        return jsonify({"success": False, "message": "缺少必要参数"})
+
+    filename = urllib.parse.unquote(filename.split("?")[0])
+    if not _is_tool_result_filename(filename) or not filename.lower().endswith(".png"):
+        return jsonify({"success": False, "message": "只能删除工具生成的 PNG 图片"})
+
+    try:
+        file_path = _tool_result_path(username, dataset, filename)
+        if not os.path.isfile(file_path):
+            return jsonify({"success": False, "message": f"文件 {filename} 不存在"})
+        os.remove(file_path)
+        return jsonify({
+            "success": True,
+            "message": f"工具图片 {_display_tool_filename(filename)} 已删除",
+        })
+    except ValueError as e:
+        logger.warning(f"工具图删除参数非法: {e}")
+        return jsonify({"success": False, "message": str(e)})
+    except Exception as e:
+        logger.exception(f"工具图删除失败: {e}")
+        return jsonify({"success": False, "message": f"工具图删除失败: {e}"})
+
+# 删除单个文件（同时删除 inputs 和 results 中的文件）
 @app.route('/delete', methods=['POST'])
 def delete_file():
     username = request.form.get("username", "").strip()
@@ -1510,8 +1624,11 @@ def delete_file():
         logger.warning("删除文件失败: 缺少必要参数")
         return jsonify({"success": False, "message": "缺少必要参数"})
     
+    input_folder = os.path.join(INPUTS_FOLDER, username, batchname)
+    filename = _resolve_input_filename_for_delete(input_folder, filename)
+
     # 删除inputs中的原始文件
-    input_file_path = os.path.join(INPUTS_FOLDER, username, batchname, filename)
+    input_file_path = os.path.join(input_folder, filename)
     input_deleted = False
     if os.path.exists(input_file_path) and os.path.isfile(input_file_path):
         try:

@@ -15,6 +15,30 @@ let userSel, dsSel, fileList, plotImg, summaryImg, summaryContainer;
 let btnNewUser, btnNewDataset, btnDeleteDataset, btnProcess;
 let uploadedFileCountSpan, processedFileCountSpan;
 
+const TOOL_RESULT_PREFIXES = ['_tool_jc_', '_tool_multi_iv_'];
+
+function isToolResultFile(filename) {
+  return TOOL_RESULT_PREFIXES.some(prefix => filename.startsWith(prefix));
+}
+
+function getToolDisplayName(filename) {
+  for (const prefix of TOOL_RESULT_PREFIXES) {
+    if (filename.startsWith(prefix)) {
+      return filename.slice(prefix.length);
+    }
+  }
+  return filename;
+}
+
+function showPngImage(fileUrl) {
+  const ivChart = document.getElementById('ivChart');
+  if (plotImg) {
+    plotImg.style.display = 'block';
+    plotImg.src = addCacheBustingParam(fileUrl);
+  }
+  if (ivChart) ivChart.style.display = 'none';
+}
+
 /**
  * 初始化数据集管理器
  */
@@ -219,15 +243,18 @@ async function displayDataset(username, dataset) {
       thumb.src = addCacheBustingParam(fileUrl);
       const fullFileName = fileUrl.split('/').pop();
       const cleanFileName = fullFileName.split('?')[0];
-      thumb.alt = cleanFileName;
+      const decodedFileName = decodeURIComponent(cleanFileName);
+      const isToolImage = isToolResultFile(decodedFileName);
+      const displayFileName = getToolDisplayName(decodedFileName);
+      thumb.alt = displayFileName;
       
       const btnShow = document.createElement('button');
       btnShow.className = 'btn btn-outline-secondary btn-sm';
-      btnShow.textContent = decodeURIComponent(cleanFileName);
+      btnShow.textContent = displayFileName;
       btnShow.onclick = async () => { 
         // 绑定全局图表查看器处理器，根据当前图表模式进行图表渲染
         window.currentFileViewerHandler = async () => {
-          if (window.CHART_MODE === 'echarts') {
+          if (window.CHART_MODE === 'echarts' && !isToolImage) {
             const ivChart = document.getElementById('ivChart');
             if (plotImg) plotImg.style.display = 'none';
             if (ivChart) ivChart.style.display = 'block';
@@ -254,12 +281,7 @@ async function displayDataset(username, dataset) {
             }
           } else {
             // PNG显示模式：直接加载对应的图片
-            const ivChart = document.getElementById('ivChart');
-            if (plotImg) {
-              plotImg.style.display = 'block';
-              plotImg.src = addCacheBustingParam(fileUrl);
-            }
-            if (ivChart) ivChart.style.display = 'none';
+            showPngImage(fileUrl);
           }
         };
 
@@ -271,6 +293,27 @@ async function displayDataset(username, dataset) {
       btnDelete.className = 'btn btn-danger btn-sm';
       btnDelete.textContent = '删除';
       btnDelete.onclick = async () => {
+        if (isToolImage) {
+          if (!confirm(`确定要删除工具图片 "${displayFileName}" 吗？`)) return;
+
+          try {
+            const res = await deleteToolResultFile(username, dataset, decodedFileName);
+            if (res.success) {
+              item.remove();
+              if (plotImg && plotImg.src.includes(cleanFileName)) {
+                plotImg.src = '';
+              }
+              await loadDatasetsForUser(username, true);
+              showProcessResult(res.message, true);
+            } else {
+              showProcessResult(res.message || '删除失败', false);
+            }
+          } catch (err) {
+            showProcessResult(`删除失败：${err.message}`, false);
+          }
+          return;
+        }
+
         // 提取原始文件名
         let originalFilename = decodeURIComponent(cleanFileName);
         
@@ -319,10 +362,11 @@ async function displayDataset(username, dataset) {
     if (resultFiles.length > 0) {
       const firstFileUrl = resultFiles[0];
       const decodedFirst = decodeURIComponent(firstFileUrl.split('/').pop().split('?')[0]);
+      const isFirstToolImage = isToolResultFile(decodedFirst);
       
       window.currentFileViewerHandler = async () => {
         const ivChart = document.getElementById('ivChart');
-        if (window.CHART_MODE === 'echarts') {
+        if (window.CHART_MODE === 'echarts' && !isFirstToolImage) {
           if (plotImg) plotImg.style.display = 'none';
           if (ivChart) ivChart.style.display = 'block';
           
@@ -343,11 +387,7 @@ async function displayDataset(username, dataset) {
             }
           }
         } else {
-          if (plotImg) {
-            plotImg.style.display = 'block';
-            plotImg.src = addCacheBustingParam(firstFileUrl);
-          }
-          if (ivChart) ivChart.style.display = 'none';
+          showPngImage(firstFileUrl);
         }
       };
 

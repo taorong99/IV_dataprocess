@@ -148,3 +148,14 @@ async function deleteFile(username, dataset, filename) {
     body: fd 
   });
 }
+
+async function deleteToolResultFile(username, dataset, filename) {
+  const fd = new FormData();
+  fd.append('username', username);
+  fd.append('dataset', dataset);
+  fd.append('filename', filename);
+  return await fetchJSON(`${API_BASE}/tools/delete-result-file`, {
+    method: 'POST',
+    body: fd
+  });
+}
