@@ -104,6 +104,7 @@ WEB_JS_FILES = (
     "js/download.js",
     "js/image-viewer.js",
     "js/ui-handlers.js",
+    "js/web-tools.js",
     "js/main.js",
 )
 upload_progress = {}

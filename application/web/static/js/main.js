@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', function() {
       datasetManager: !!window.datasetManager,
       uploadManager: !!window.uploadManager,
       downloadManager: !!window.downloadManager,
+      webTools: !!window.webTools,
       setupImageClickEvents: !!window.setupImageClickEvents
     });
     
@@ -28,6 +29,11 @@ document.addEventListener('DOMContentLoaded', function() {
       if (btnDownloadAll) {
         window.downloadManager.initDownloadModule({ btnDownloadAll });
       }
+    }
+
+    // 初始化辅助绘图工具入口
+    if (window.webTools && window.webTools.initWebTools) {
+      window.webTools.initWebTools();
     }
     
     console.log('应用初始化完成');

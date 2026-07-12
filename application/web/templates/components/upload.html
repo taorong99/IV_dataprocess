@@ -22,7 +22,7 @@
       <div class="upload-action-container mt-3">
         <div class="row align-items-center g-2">
           <!-- 文件统计信息 -->
-          <div class="col-md-4">
+          <div class="col-xl-3 col-md-6">
             <div class="upload-info">
               <div id="fileCountInfo" class="file-count">
                 共上传 <span id="uploadedFileCount">0</span> 个文件，
@@ -31,13 +31,24 @@
             </div>
           </div>
           <!-- 执行拟合按钮 -->
-          <div class="col-md-4 text-center">
+          <div class="col-xl-3 col-md-6 text-md-center">
             <button id="btnProcess" class="btn btn-process" type="button" title="执行拟合处理" disabled>
               执行拟合
             </button>
           </div>
+          <!-- 辅助绘图工具按钮 -->
+          <div class="col-xl-3 col-md-6 text-md-center">
+            <div class="tool-button-group">
+              <button id="btnJcFitTool" class="btn btn-tool" type="button" title="拟合 Jc" disabled>
+                拟合 Jc
+              </button>
+              <button id="btnMultiIvTool" class="btn btn-tool" type="button" title="绘制多条 IV 曲线" disabled>
+                多图绘制
+              </button>
+            </div>
+          </div>
           <!-- 下载所有图片按钮 -->
-          <div class="col-md-4 text-end">
+          <div class="col-xl-3 col-md-6 text-md-end">
             <button id="btnDownloadAll" class="btn btn-download" type="button" title="下载当前数据集的所有图片" disabled>
               下载所有图片
             </button>
@@ -63,6 +74,147 @@
       
       <!-- 隐藏的文件输入，用于点击拖拽区域时触发 -->
       <input type="file" name="datafiles" id="datafiles" multiple class="d-none" accept=".txt,.csv">
+    </div>
+  </div>
+</div>
+
+<!-- Jc 拟合工具弹窗 -->
+<div class="modal fade" id="jcFitToolModal" tabindex="-1" aria-labelledby="jcFitToolModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered tool-modal-dialog">
+    <div class="modal-content tool-modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="jcFitToolModalLabel">拟合 Jc</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        <section class="tool-modal-section tool-section-output">
+          <div class="tool-modal-section-title">输出设置</div>
+          <div class="row g-2 tool-inline-fields">
+            <div class="col-md-6">
+              <label class="form-label" for="jcToolOutputFilename">输出文件名</label>
+              <div class="input-group input-group-sm">
+                <input id="jcToolOutputFilename" class="form-control" type="text" value="jc_fit" autocomplete="off">
+                <span class="input-group-text">.png</span>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="jcToolPlotTitle">图标题</label>
+              <input id="jcToolPlotTitle" class="form-control form-control-sm" type="text" autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <section class="tool-modal-section tool-section-options">
+          <div class="tool-modal-section-title">选项区域</div>
+          <div class="row g-2 tool-inline-fields">
+            <div class="col-md-6">
+              <label class="form-label" for="jcToolJunctionShape">结形状</label>
+              <select id="jcToolJunctionShape" class="form-select form-select-sm">
+                <option value="square">方结</option>
+                <option value="circle" selected>圆结</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="jcToolIcUnit">Ic 单位</label>
+              <select id="jcToolIcUnit" class="form-select form-select-sm">
+                <option value="nA">nA</option>
+                <option value="uA" selected>uA</option>
+                <option value="mA">mA</option>
+                <option value="A">A</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="tool-modal-section tool-section-params">
+          <div class="tool-modal-section-title">参数区域</div>
+          <div class="table-responsive tool-table-wrap jc-tool-table-wrap">
+            <table class="table table-sm align-middle mb-0 tool-input-table">
+              <colgroup>
+                <col class="tool-col-size">
+                <col class="tool-col-ic">
+                <col class="tool-col-action">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">结尺寸(um)</th>
+                  <th scope="col">Ic(<span id="jcToolIcUnitHeader">uA</span>)</th>
+                  <th scope="col" class="tool-row-action-col"></th>
+                </tr>
+              </thead>
+              <tbody id="jcFitRows"></tbody>
+            </table>
+          </div>
+          <button id="btnAddJcRow" class="btn btn-outline-secondary btn-sm mt-2 tool-small-action" type="button" disabled>
+            增加一行
+          </button>
+        </section>
+
+        <div id="jcToolError" class="alert alert-danger tool-error-message" role="alert" style="display: none;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+        <button id="btnSubmitJcFitTool" type="button" class="btn btn-tool-submit btn-sm" disabled>生成图片</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 多曲线绘图工具弹窗 -->
+<div class="modal fade" id="multiIvToolModal" tabindex="-1" aria-labelledby="multiIvToolModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered tool-modal-dialog">
+    <div class="modal-content tool-modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="multiIvToolModalLabel">多图绘制</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body">
+        <section class="tool-modal-section tool-section-output">
+          <div class="tool-modal-section-title">输出设置</div>
+          <div class="row g-2 tool-inline-fields">
+            <div class="col-md-6">
+              <label class="form-label" for="multiIvOutputFilename">输出文件名</label>
+              <div class="input-group input-group-sm">
+                <input id="multiIvOutputFilename" class="form-control" type="text" value="multi_iv" autocomplete="off">
+                <span class="input-group-text">.png</span>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="multiIvPlotTitle">图标题</label>
+              <input id="multiIvPlotTitle" class="form-control form-control-sm" type="text" autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <section class="tool-modal-section tool-section-options">
+          <div class="tool-modal-section-title">选项区域</div>
+          <div class="tool-check-options">
+            <div class="tool-check-option">
+              <div class="form-check">
+                <input id="multiIvShowLabels" class="form-check-input" type="checkbox" checked>
+                <label class="form-check-label" for="multiIvShowLabels">显示标签</label>
+              </div>
+            </div>
+            <div class="tool-check-option">
+              <div class="form-check">
+                <input id="multiIvOffsetEnabled" class="form-check-input" type="checkbox">
+                <label class="form-check-label" for="multiIvOffsetEnabled">电压错位</label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="tool-modal-section tool-section-params">
+          <div class="tool-modal-section-title">参数区域</div>
+          <div id="multiIvFileList" class="tool-file-list"></div>
+        </section>
+
+        <div id="multiIvToolError" class="alert alert-danger tool-error-message" role="alert" style="display: none;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+        <button id="btnSubmitMultiIvTool" type="button" class="btn btn-tool-submit btn-sm" disabled>生成图片</button>
+      </div>
     </div>
   </div>
 </div>
@@ -208,6 +360,349 @@
     border-color: #6c757d;
     cursor: not-allowed;
     opacity: 0.65;
+  }
+
+  .tool-button-group {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .btn-tool {
+    padding: 5px 12px;
+    font-size: 0.84rem;
+    line-height: 1.25;
+    font-weight: 500;
+    border-width: 1px;
+    min-width: 82px;
+    background-color: #6f42c1;
+    border-color: #6f42c1;
+    color: white;
+    transition: all 0.2s ease;
+  }
+
+  .btn-tool:hover:not(:disabled) {
+    background-color: #5a32a3;
+    border-color: #563099;
+    color: white;
+    transform: translateY(-1px);
+  }
+
+  .btn-tool:disabled {
+    background-color: #6c757d;
+    border-color: #6c757d;
+    color: white;
+    cursor: not-allowed;
+    opacity: 0.65;
+  }
+
+  .tool-modal-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: 820px;
+    min-width: 620px;
+    min-height: 360px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px);
+    resize: both;
+    border-radius: 8px;
+    border: 1px solid #c9d6e8;
+    box-shadow: 0 16px 42px rgba(33, 37, 41, 0.22);
+    overflow: hidden;
+  }
+
+  #jcFitToolModal,
+  #multiIvToolModal {
+    z-index: 1080;
+  }
+
+  .tool-modal-dialog {
+    --bs-modal-margin: 1rem;
+    --tool-drag-x: 0px;
+    --tool-drag-y: 0px;
+    width: auto;
+    max-width: calc(100vw - 32px);
+    justify-content: center;
+  }
+
+  .modal.show .tool-modal-dialog.tool-dialog-dragged {
+    transform: translate(var(--tool-drag-x), var(--tool-drag-y));
+  }
+
+  .tool-modal-content .modal-header {
+    padding: 10px 14px;
+    color: #fff;
+    background: linear-gradient(90deg, #274060, #2f7d7e);
+    border-bottom: 3px solid #f59f00;
+    cursor: move;
+    user-select: none;
+  }
+
+  .tool-modal-content .modal-title {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .tool-modal-content .btn-close {
+    filter: invert(1) grayscale(100%) brightness(180%);
+    opacity: 0.85;
+  }
+
+  .tool-modal-content .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 12px 14px;
+    overflow: auto;
+    background: #f4f7fb;
+  }
+
+  .tool-modal-content .modal-footer {
+    padding: 8px 14px;
+    background: #eef3f8;
+    border-top: 1px solid #d7e0ea;
+  }
+
+  .tool-modal-section {
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    border: 1px solid #dbe4ef;
+    border-left-width: 4px;
+    border-radius: 6px;
+    background: #fff;
+  }
+
+  .tool-modal-section:first-child {
+    padding-top: 10px;
+  }
+
+  .tool-modal-section:last-of-type {
+    margin-bottom: 0;
+  }
+
+  .tool-section-output {
+    border-left-color: #0d6efd;
+  }
+
+  .tool-section-options {
+    border-left-color: #20c997;
+  }
+
+  .tool-section-params {
+    border-left-color: #6f42c1;
+  }
+
+  .tool-modal-section-title {
+    display: inline-flex;
+    align-items: center;
+    margin-bottom: 8px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #253858;
+    background: #e9f0f8;
+  }
+
+  .tool-modal-section .form-label {
+    flex: 0 0 auto;
+    margin-bottom: 4px;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: #495057;
+  }
+
+  .tool-inline-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin-right: 0;
+    margin-left: 0;
+  }
+
+  .tool-inline-fields > [class*="col-"] {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 100%;
+    gap: 6px;
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .tool-inline-fields .form-label {
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  .tool-inline-fields .input-group {
+    flex: 0 0 auto;
+    width: 210px;
+    min-width: 0;
+  }
+
+  .tool-inline-fields > [class*="col-"] > .form-control {
+    flex: 0 0 auto;
+    width: 220px;
+    min-width: 0;
+  }
+
+  .tool-inline-fields .form-select {
+    flex: 0 0 auto;
+    width: 112px;
+    min-width: 0;
+  }
+
+  .tool-check-options {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .tool-check-option {
+    flex: 0 0 auto;
+  }
+
+  .tool-modal-section .form-check {
+    min-height: 1.2rem;
+    padding-top: 2px;
+  }
+
+  .tool-modal-section .form-check-label {
+    font-size: 0.9rem;
+  }
+
+  .tool-table-wrap,
+  .tool-file-list {
+    min-height: 90px;
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    background: #fff;
+  }
+
+  .jc-tool-table-wrap {
+    width: 75%;
+    min-width: 420px;
+    margin-right: auto;
+    margin-left: auto;
+  }
+
+  .tool-input-table {
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .tool-col-size,
+  .tool-col-ic {
+    width: calc((100% - 52px) / 2);
+  }
+
+  .tool-col-action {
+    width: 52px;
+  }
+
+  .tool-input-table th,
+  .tool-input-table td {
+    height: 24px;
+    padding: 1px 2px;
+    vertical-align: middle;
+  }
+
+  .tool-input-table th {
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-align: center;
+    color: #495057;
+    background: #eef3f8;
+  }
+
+  .tool-input-table .form-control-sm {
+    display: block;
+    width: 100%;
+    min-height: 21px;
+    height: 21px;
+    padding: 0 5px;
+    font-size: 0.84rem;
+    line-height: 1.1;
+  }
+
+  .tool-input-table .btn-sm,
+  .tool-small-action {
+    padding: 1px 6px;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .tool-row-action-col {
+    width: 52px;
+  }
+
+  .tool-empty-state {
+    padding: 16px 12px;
+    color: #6c757d;
+    font-size: 0.86rem;
+    text-align: center;
+  }
+
+  .tool-error-message {
+    margin: 12px 0 0;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+  }
+
+  .btn-tool-submit {
+    background-color: #6f42c1;
+    border-color: #6f42c1;
+    color: white;
+  }
+
+  .btn-tool-submit:hover:not(:disabled) {
+    background-color: #5a32a3;
+    border-color: #563099;
+    color: white;
+  }
+
+  .btn-tool-submit:disabled {
+    background-color: #6c757d;
+    border-color: #6c757d;
+    opacity: 0.65;
+  }
+
+  @media (max-width: 576px) {
+    .tool-modal-content {
+      width: calc(100vw - 24px);
+      min-width: 0;
+      resize: vertical;
+    }
+
+    .tool-inline-fields > [class*="col-"] {
+      align-items: stretch;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .tool-inline-fields .form-label {
+      flex-basis: auto;
+    }
+
+    .tool-inline-fields .input-group,
+    .tool-inline-fields > [class*="col-"] > .form-control,
+    .tool-inline-fields .form-select {
+      width: 100%;
+    }
+
+    .jc-tool-table-wrap {
+      width: 100%;
+      min-width: 0;
+    }
   }
   
   /* 后端信息提示栏样式 */
