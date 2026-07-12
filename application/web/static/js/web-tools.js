@@ -258,6 +258,120 @@
     fileList.appendChild(emptyState);
   }
 
+  // 渲染多 IV 绘图弹窗的文件加载状态。
+  function renderMultiIvLoadingState() {
+    const fileList = getElement('multiIvFileList');
+    if (!fileList) return;
+
+    fileList.innerHTML = '';
+    const loadingState = document.createElement('div');
+    loadingState.className = 'tool-empty-state';
+    loadingState.textContent = '正在读取当前数据集文件...';
+    fileList.appendChild(loadingState);
+  }
+
+  // 获取多 IV 绘图弹窗中的所有文件复选框。
+  function getMultiIvFileCheckboxes() {
+    return Array.from(getElement('multiIvFileList')?.querySelectorAll('.multi-iv-file-checkbox') || []);
+  }
+
+  // 更新多 IV 文件选择数量提示。
+  function updateMultiIvSelectionSummary() {
+    const fileList = getElement('multiIvFileList');
+    const summary = fileList?.querySelector('.multi-iv-selected-count');
+    if (!summary) return;
+
+    const checkboxes = getMultiIvFileCheckboxes();
+    const selectedCount = checkboxes.filter(checkbox => checkbox.checked).length;
+    summary.textContent = `${selectedCount}/${checkboxes.length} 已选`;
+  }
+
+  // 批量设置多 IV 文件选择状态。
+  function setMultiIvFileSelection(checked) {
+    getMultiIvFileCheckboxes().forEach(function(checkbox) {
+      checkbox.checked = checked;
+    });
+    validateMultiIvForm();
+  }
+
+  // 创建多 IV 绘图文件选择项。
+  function createMultiIvFileOption(filename) {
+    const label = document.createElement('label');
+    label.className = 'tool-file-option';
+
+    const checkbox = document.createElement('input');
+    checkbox.className = 'form-check-input multi-iv-file-checkbox';
+    checkbox.type = 'checkbox';
+    checkbox.value = filename;
+    checkbox.checked = true;
+    checkbox.addEventListener('change', validateMultiIvForm);
+
+    const text = document.createElement('span');
+    text.className = 'tool-file-name';
+    text.title = filename;
+    text.textContent = filename;
+
+    label.append(checkbox, text);
+    return label;
+  }
+
+  // 渲染多 IV 绘图弹窗的文件复选框列表。
+  function renderMultiIvFileList(files) {
+    const fileList = getElement('multiIvFileList');
+    if (!fileList) return;
+
+    const normalizedFiles = Array.isArray(files)
+      ? files.filter(filename => typeof filename === 'string' && filename)
+      : [];
+    fileList.innerHTML = '';
+
+    if (normalizedFiles.length === 0) {
+      const emptyState = document.createElement('div');
+      emptyState.className = 'tool-empty-state';
+      emptyState.textContent = '当前数据集没有可绘制的原始文件';
+      fileList.appendChild(emptyState);
+      validateMultiIvForm();
+      return;
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'tool-file-list-actions';
+
+    const selectedCount = document.createElement('span');
+    selectedCount.className = 'multi-iv-selected-count';
+
+    const actionButtons = document.createElement('div');
+    actionButtons.className = 'tool-file-action-buttons';
+
+    const selectAllButton = document.createElement('button');
+    selectAllButton.className = 'btn btn-outline-secondary btn-sm tool-small-action';
+    selectAllButton.type = 'button';
+    selectAllButton.textContent = '全选';
+    selectAllButton.addEventListener('click', function() {
+      setMultiIvFileSelection(true);
+    });
+
+    const clearButton = document.createElement('button');
+    clearButton.className = 'btn btn-outline-secondary btn-sm tool-small-action';
+    clearButton.type = 'button';
+    clearButton.textContent = '清空';
+    clearButton.addEventListener('click', function() {
+      setMultiIvFileSelection(false);
+    });
+
+    actionButtons.append(selectAllButton, clearButton);
+    actions.append(selectedCount, actionButtons);
+
+    const options = document.createElement('div');
+    options.className = 'tool-file-options';
+    normalizedFiles.forEach(function(filename) {
+      options.appendChild(createMultiIvFileOption(filename));
+    });
+
+    fileList.append(actions, options);
+    validateMultiIvForm();
+  }
+
   // 读取并校验 Jc 拟合表单，返回可直接提交给后端的参数。
   function getJcFitFormData() {
     const outputFilename = (getElement('jcToolOutputFilename')?.value || '').trim();
@@ -331,6 +445,48 @@
     const result = getJcFitFormData();
     const submitButton = getElement('btnSubmitJcFitTool');
     showError('jcToolError', result.valid ? '' : result.error);
+    if (submitButton) submitButton.disabled = !result.valid;
+    return result;
+  }
+
+  // 读取并校验多 IV 绘图表单，返回可直接提交给后端的参数。
+  function getMultiIvFormData() {
+    const outputFilename = (getElement('multiIvOutputFilename')?.value || '').trim();
+    const title = (getElement('multiIvPlotTitle')?.value || '').trim();
+    const filenameError = validateToolOutputFilename(outputFilename);
+    if (filenameError) {
+      return {
+        valid: false,
+        error: filenameError
+      };
+    }
+
+    const filenames = getMultiIvFileCheckboxes()
+      .filter(checkbox => checkbox.checked)
+      .map(checkbox => checkbox.value);
+    if (filenames.length === 0) {
+      return {
+        valid: false,
+        error: '多曲线绘图至少需要选择 1 个原始文件'
+      };
+    }
+
+    return {
+      valid: true,
+      outputFilename,
+      title,
+      filenames,
+      showLabels: Boolean(getElement('multiIvShowLabels')?.checked),
+      offsetEnabled: Boolean(getElement('multiIvOffsetEnabled')?.checked)
+    };
+  }
+
+  // 即时校验多 IV 绘图表单并更新生成按钮状态。
+  function validateMultiIvForm() {
+    const result = getMultiIvFormData();
+    const submitButton = getElement('btnSubmitMultiIvTool');
+    updateMultiIvSelectionSummary();
+    showError('multiIvToolError', result.valid ? '' : result.error);
     if (submitButton) submitButton.disabled = !result.valid;
     return result;
   }
@@ -464,6 +620,30 @@
     }
   }
 
+  // 加载多 IV 绘图弹窗的当前数据集原始文件列表。
+  async function loadMultiIvInputFiles(username, dataset) {
+    renderMultiIvLoadingState();
+
+    try {
+      const inputFilesData = await getToolInputFiles(username, dataset);
+      if (username !== getCurrentUser() || dataset !== getCurrentDataset()) {
+        return;
+      }
+      if (!inputFilesData.success) {
+        renderMultiIvFileList([]);
+        showError('multiIvToolError', inputFilesData.message || '读取原始文件列表失败');
+        return;
+      }
+      renderMultiIvFileList(inputFilesData.files || []);
+    } catch (error) {
+      if (username !== getCurrentUser() || dataset !== getCurrentDataset()) {
+        return;
+      }
+      renderMultiIvFileList([]);
+      showError('multiIvToolError', `读取原始文件列表失败：${error.message}`);
+    }
+  }
+
   // 重置 Jc 拟合弹窗的默认值和基础 DOM。
   function resetJcFitModal() {
     setValue('jcToolOutputFilename', 'jc_fit');
@@ -521,6 +701,33 @@
   // 调用后端生成 Jc 拟合图片。
   async function submitJcFitPayload(formData, overwrite = false) {
     return await createJcFitPlot(buildJcFitPayload(formData, overwrite));
+  }
+
+  // 设置多 IV 提交按钮的加载状态。
+  function setMultiIvSubmitLoading(isLoading) {
+    const submitButton = getElement('btnSubmitMultiIvTool');
+    if (!submitButton) return;
+    submitButton.textContent = isLoading ? '生成中...' : '生成图片';
+    submitButton.disabled = isLoading || !getMultiIvFormData().valid;
+  }
+
+  // 组装多 IV 绘图提交给后端的请求参数。
+  function buildMultiIvPayload(formData, overwrite = false) {
+    return {
+      username: getCurrentUser(),
+      dataset: getCurrentDataset(),
+      output_filename: formData.outputFilename,
+      title: formData.title,
+      filenames: formData.filenames,
+      show_labels: formData.showLabels,
+      offset_enabled: formData.offsetEnabled,
+      overwrite
+    };
+  }
+
+  // 调用后端生成多 IV 曲线绘图图片。
+  async function submitMultiIvPayload(formData, overwrite = false) {
+    return await createMultiIvPlot(buildMultiIvPayload(formData, overwrite));
   }
 
   // 处理 Jc 生成成功后的弹窗关闭和数据集刷新。
@@ -582,6 +789,65 @@
     }
   }
 
+  // 处理多 IV 绘图生成成功后的弹窗关闭和数据集刷新。
+  async function handleMultiIvSuccess(result) {
+    const username = getCurrentUser();
+    const dataset = getCurrentDataset();
+    if (multiIvModal) multiIvModal.hide();
+    // 刷新后直接定位到本次生成的工具图片。
+    await refreshCurrentDataset(username, dataset, {
+      targetFilename: result.filename || '',
+      targetStoredFilename: result.stored_filename || '',
+      targetUrl: result.img_url || ''
+    });
+    if (window.showProcessResult) {
+      window.showProcessResult(`多曲线绘图图片已生成：${result.filename || 'multi_iv.png'}`, true);
+    }
+  }
+
+  // 处理多 IV 绘图弹窗的生成图片按钮点击。
+  async function handleMultiIvSubmit() {
+    const formData = validateMultiIvForm();
+    if (!formData.valid) return;
+
+    setMultiIvSubmitLoading(true);
+    try {
+      const checkResult = await checkToolOutputFile(
+        getCurrentUser(),
+        getCurrentDataset(),
+        formData.outputFilename
+      );
+      if (!checkResult.success) {
+        showError('multiIvToolError', checkResult.message || '检查同名图片失败');
+        return;
+      }
+
+      let overwrite = false;
+      if (checkResult.exists) {
+        overwrite = confirm(`图片 ${checkResult.filename || formData.outputFilename + '.png'} 已存在，是否覆盖？`);
+        if (!overwrite) return;
+      }
+
+      let result = await submitMultiIvPayload(formData, overwrite);
+      if (result.conflict && !overwrite) {
+        overwrite = confirm(`图片 ${result.filename || formData.outputFilename + '.png'} 已存在，是否覆盖？`);
+        if (!overwrite) return;
+        result = await submitMultiIvPayload(formData, true);
+      }
+
+      if (!result.success) {
+        showError('multiIvToolError', result.message || '多曲线绘图图片生成失败');
+        return;
+      }
+
+      await handleMultiIvSuccess(result);
+    } catch (error) {
+      showError('multiIvToolError', `多曲线绘图图片生成失败：${error.message}`);
+    } finally {
+      setMultiIvSubmitLoading(false);
+    }
+  }
+
   // 打开 Jc 拟合弹窗。
   async function openJcFitModal() {
     if (!hasSelectedDataset()) {
@@ -598,7 +864,7 @@
   }
 
   // 打开多 IV 绘图弹窗。
-  function openMultiIvModal() {
+  async function openMultiIvModal() {
     if (!hasSelectedDataset()) {
       showDatasetRequiredMessage();
       updateToolButtonsState();
@@ -609,6 +875,7 @@
     if (multiIvModal) {
       multiIvModal.show();
     }
+    await loadMultiIvInputFiles(getCurrentUser(), getCurrentDataset());
   }
 
   // 根据当前用户和数据集选择状态启用或禁用工具按钮。
@@ -650,7 +917,7 @@
     }, 500);
   }
 
-  // 绑定用户、数据集和 Ic 单位变化事件。
+  // 绑定用户和数据集变化事件。
   function bindSelectionEvents() {
     const userSelect = getElement('username');
     const datasetSelect = getElement('dataset');
@@ -687,6 +954,27 @@
     }
     if (submitButton) {
       submitButton.addEventListener('click', handleJcFitSubmit);
+    }
+  }
+
+  // 绑定多 IV 绘图弹窗内部控件事件。
+  function bindMultiIvEvents() {
+    const outputFilenameInput = getElement('multiIvOutputFilename');
+    const showLabelsInput = getElement('multiIvShowLabels');
+    const offsetInput = getElement('multiIvOffsetEnabled');
+    const submitButton = getElement('btnSubmitMultiIvTool');
+
+    if (outputFilenameInput) {
+      outputFilenameInput.addEventListener('input', validateMultiIvForm);
+    }
+    if (showLabelsInput) {
+      showLabelsInput.addEventListener('change', validateMultiIvForm);
+    }
+    if (offsetInput) {
+      offsetInput.addEventListener('change', validateMultiIvForm);
+    }
+    if (submitButton) {
+      submitButton.addEventListener('click', handleMultiIvSubmit);
     }
   }
 
@@ -727,6 +1015,7 @@
     btnMultiIvTool.addEventListener('click', openMultiIvModal);
     bindSelectionEvents();
     bindJcFitEvents();
+    bindMultiIvEvents();
     scheduleToolButtonsUpdate();
     initialized = true;
   }

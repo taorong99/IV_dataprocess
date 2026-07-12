@@ -36,6 +36,7 @@ except ImportError as e:
     IV_FIT_AVAILABLE = False
 
 from IV_data_process.tools import fit_jc, plot_jc_fit, plot_multi_iv_curves
+from IV_data_process.io import read_iv_file
 
 def custom_secure_filename(filename):
     """
@@ -90,6 +91,9 @@ TOOL_OUTPUT_INVALID_CHARS = set('<>:"/\\|?*')
 # 输入文件收集时需要排除的派生结果后缀，避免把历史 PNG/JSON 结果当作原始数据。
 GENERATED_RESULT_SUFFIXES = (".png", ".jpg", ".jpeg", ".json")
 PREFILL_IC_UNITS = ("nA", "uA", "mA", "A")
+MULTI_IV_DEFAULT_DATA_TYPE = "VI"
+MULTI_IV_DEFAULT_I_UNIT = "mA"
+MULTI_IV_DEFAULT_V_UNIT = "V"
 TOOL_JC_PREFIX = "_tool_jc_"
 TOOL_MULTI_IV_PREFIX = "_tool_multi_iv_"
 TOOL_RESULT_PREFIXES = (TOOL_JC_PREFIX, TOOL_MULTI_IV_PREFIX)
@@ -335,40 +339,60 @@ def _parse_filename_list(raw_values):
         return [], "请选择要绘制的文件"
     return filenames, None
 
-def _read_multi_iv_curve_from_input_file(input_folder, filename):
-    """读取单个输入文件的前两列，并转换为多 IV 绘图需要的 I/V 数组。
+def _multi_iv_input_read_config(username, dataset, filename):
+    """返回多 IV 绘图读取原始输入文件时使用的 IV 配置。
+
+    当前 `_fit.json` 尚未保存 `data_type`、`i_unit` 和 `v_unit`，因此先和 Web
+    拟合流程保持一致，固定使用 `VI / mA / V`。后续若把读取配置写入 JSON 或
+    数据集元数据，只需要在这里优先读取并返回即可。
+
+    Args:
+        username (str): 当前用户名，预留给后续按用户/数据集查找配置使用。
+        dataset (str): 当前数据集名，预留给后续查找同名 `_fit.json` 使用。
+        filename (str): 当前原始输入文件名。
+
+    Returns:
+        dict: 包含 `data_type`、`i_unit`、`v_unit` 和 `data_sep` 的读取配置。
+    """
+    return {
+        "data_type": MULTI_IV_DEFAULT_DATA_TYPE,
+        "i_unit": MULTI_IV_DEFAULT_I_UNIT,
+        "v_unit": MULTI_IV_DEFAULT_V_UNIT,
+        "data_sep": None,
+    }
+
+def _read_multi_iv_curve_from_input_file(input_folder, filename, username, dataset):
+    """按 Web 拟合读取配置读取单个输入文件，返回多 IV 绘图需要的 I/V 数组。
 
     Args:
         input_folder (str): 当前数据集的 inputs 文件夹路径。
         filename (str): 已通过数据集文件列表校验的原始文件名。
+        username (str): 当前用户名，用于读取多 IV 文件配置。
+        dataset (str): 当前数据集名，用于读取多 IV 文件配置。
 
     Returns:
-        dict: 包含 `I` 和 `V` 两个一维数组的字典。
+        dict: 包含 `I` 和 `V` 两个一维数组的字典，单位分别为 A 和 V。
 
     Raises:
-        ValueError: 文件列数不足，或前两列没有可用数值数据时抛出。
+        ValueError: 文件路径非法、列顺序配置非法或文件无法读取时抛出。
     """
     file_path = os.path.abspath(os.path.join(input_folder, filename))
     input_root = os.path.abspath(input_folder)
     if os.path.commonpath([input_root, file_path]) != input_root:
         raise ValueError(f"文件路径非法: {filename}")
 
-    df = smart_read(file_path, filename)
-    if df.shape[1] < 2:
-        raise ValueError(f"文件 {filename} 列数不足，至少需要两列 I/V 数据")
-
-    # 前两列按现有 IV 数据读取约定解释为 I 和 V；非数值行会被剔除，用于兼容表头。
-    numeric_data = pd.DataFrame({
-        "I": pd.to_numeric(df.iloc[:, 0], errors="coerce"),
-        "V": pd.to_numeric(df.iloc[:, 1], errors="coerce"),
-    }).dropna()
-
-    if numeric_data.empty:
-        raise ValueError(f"文件 {filename} 的前两列没有有效数值数据")
+    read_config = _multi_iv_input_read_config(username, dataset, filename)
+    i_data, v_data, _, _, _ = read_iv_file(
+        file_path,
+        read_config["data_type"],
+        read_config["i_unit"],
+        read_config["v_unit"],
+        read_config["data_sep"],
+    )
 
     return {
-        "I": numeric_data["I"].to_numpy(),
-        "V": numeric_data["V"].to_numpy(),
+        "I": i_data,
+        "V": v_data,
     }
 
 def _related_json_filename(image_filename):
@@ -1349,7 +1373,7 @@ def create_multi_iv_plot():
                     os.remove(conflict_path)
 
         iv_data = [
-            _read_multi_iv_curve_from_input_file(input_folder, selected_file)
+            _read_multi_iv_curve_from_input_file(input_folder, selected_file, username, dataset)
             for selected_file in selected_files
         ]
         labels = [
