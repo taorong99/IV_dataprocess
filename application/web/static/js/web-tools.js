@@ -11,6 +11,8 @@
   let jcFitModal;
   let multiIvModal;
   let stateSyncTimer;
+  let isJcSubmitting = false;
+  let isMultiIvSubmitting = false;
   const TOOL_MODAL_IDS = ['jcFitToolModal', 'multiIvToolModal'];
   const TOOL_OUTPUT_INVALID_CHARS = '<>:"/\\|?*';
 
@@ -748,9 +750,12 @@
 
   // 处理 Jc 拟合弹窗的生成图片按钮点击。
   async function handleJcFitSubmit() {
+    if (isJcSubmitting) return;
+
     const formData = validateJcFitForm();
     if (!formData.valid) return;
 
+    isJcSubmitting = true;
     setJcSubmitLoading(true);
     try {
       const checkResult = await checkToolOutputFile(
@@ -785,6 +790,7 @@
     } catch (error) {
       showError('jcToolError', `Jc 拟合图片生成失败：${error.message}`);
     } finally {
+      isJcSubmitting = false;
       setJcSubmitLoading(false);
     }
   }
@@ -807,9 +813,12 @@
 
   // 处理多 IV 绘图弹窗的生成图片按钮点击。
   async function handleMultiIvSubmit() {
+    if (isMultiIvSubmitting) return;
+
     const formData = validateMultiIvForm();
     if (!formData.valid) return;
 
+    isMultiIvSubmitting = true;
     setMultiIvSubmitLoading(true);
     try {
       const checkResult = await checkToolOutputFile(
@@ -844,6 +853,7 @@
     } catch (error) {
       showError('multiIvToolError', `多曲线绘图图片生成失败：${error.message}`);
     } finally {
+      isMultiIvSubmitting = false;
       setMultiIvSubmitLoading(false);
     }
   }

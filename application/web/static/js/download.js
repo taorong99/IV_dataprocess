@@ -7,6 +7,19 @@
 let btnDownloadAll;
 
 /**
+ * 从结果文件 URL 中提取真实下载文件名，保留工具图内部前缀以避免重名
+ */
+function getDownloadFilename(url, fallback = 'image.png') {
+  const rawFilename = (url || '').split('/').pop().split('?')[0] || fallback;
+  try {
+    return decodeURIComponent(rawFilename);
+  } catch (error) {
+    console.warn(`文件名解码失败 ${rawFilename}:`, error);
+    return rawFilename;
+  }
+}
+
+/**
  * 初始化下载模块
  */
 function initDownloadModule(options = {}) {
@@ -112,9 +125,9 @@ function downloadImagesOneByOne(imageUrls, datasetName) {
   imageUrls.forEach((url, index) => {
     setTimeout(() => {
       const link = document.createElement('a');
-      link.href = url.split('?')[0]; // 去掉缓存参数
-      const filename = url.split('/').pop().split('?')[0];
-      link.download = filename;
+      // 下载请求保留 mtime 版本号，确保覆盖后的工具图不会命中旧缓存。
+      link.href = url;
+      link.download = getDownloadFilename(url);
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
@@ -156,14 +169,14 @@ async function downloadImagesAsZip(imageUrls, datasetName) {
     
     if (summaryUrl) {
       const summaryBlob = await fetchBlob(summaryUrl);
-      const summaryFilename = summaryUrl.split('/').pop().split('?')[0] || 'summary_table.png';
+      const summaryFilename = getDownloadFilename(summaryUrl, 'summary_table.png');
       folder.file(summaryFilename, summaryBlob);
     }
     
     // 添加所有拟合图片
     for (let i = 0; i < imageUrls.length; i++) {
       const url = imageUrls[i];
-      const filename = url.split('/').pop().split('?')[0];
+      const filename = getDownloadFilename(url);
       
       try {
         const blob = await fetchBlob(url);
@@ -212,8 +225,8 @@ async function downloadImagesAsZip(imageUrls, datasetName) {
  * 获取图片Blob
  */
 async function fetchBlob(url) {
-  const cleanUrl = url.split('?')[0]; // 去掉缓存参数
-  const response = await fetch(cleanUrl);
+  // 结果文件 URL 自带 mtime 版本号，fetch 时不能去掉 query，否则可能拿到旧缓存。
+  const response = await fetch(url);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.blob();
 }

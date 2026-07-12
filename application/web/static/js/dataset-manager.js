@@ -303,6 +303,8 @@ async function displayDataset(username, dataset, options = {}) {
         if (isToolImage) {
           if (!confirm(`确定要删除工具图片 "${displayFileName}" 吗？`)) return;
 
+          btnDelete.disabled = true;
+          btnDelete.textContent = '删除中...';
           try {
             const res = await deleteToolResultFile(username, dataset, decodedFileName);
             if (res.success) {
@@ -317,6 +319,9 @@ async function displayDataset(username, dataset, options = {}) {
             }
           } catch (err) {
             showProcessResult(`删除失败：${err.message}`, false);
+          } finally {
+            btnDelete.disabled = false;
+            btnDelete.textContent = '删除';
           }
           return;
         }
@@ -341,6 +346,8 @@ async function displayDataset(username, dataset, options = {}) {
         
         if (!confirm(`确定要删除文件 "${decodeURIComponent(cleanFileName)}" 吗？\n对应的原始文件 "${originalFilename}" 也将被删除。`)) return;
         
+        btnDelete.disabled = true;
+        btnDelete.textContent = '删除中...';
         try {
           const res = await deleteFile(username, dataset, originalFilename);
           if (res.success) {
@@ -356,6 +363,9 @@ async function displayDataset(username, dataset, options = {}) {
           }
         } catch (err) {
           showProcessResult(`删除失败：${err.message}`, false);
+        } finally {
+          btnDelete.disabled = false;
+          btnDelete.textContent = '删除';
         }
       };
       
