@@ -150,6 +150,7 @@
           </button>
         </section>
 
+        <div id="jcToolWarning" class="alert alert-warning tool-warning-message" role="alert" style="display: none;"></div>
         <div id="jcToolError" class="alert alert-danger tool-error-message" role="alert" style="display: none;"></div>
       </div>
       <div class="modal-footer">
@@ -656,6 +657,13 @@
     margin: 12px 0 0;
     padding: 8px 12px;
     font-size: 0.9rem;
+  }
+
+  .tool-warning-message {
+    margin: 12px 0 0;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+    white-space: pre-line;
   }
 
   .btn-tool-submit {

@@ -189,10 +189,13 @@ async function loadDatasetsForUser(username, keepCurrentSelection = false) {
 /**
  * 显示数据集内容
  */
-async function displayDataset(username, dataset) {
+async function displayDataset(username, dataset, options = {}) {
   try {
     clearProcessResult();
     if (!dataset) return;
+    const targetFilename = options.targetFilename || '';
+    const targetStoredFilename = options.targetStoredFilename || '';
+    const targetUrl = options.targetUrl ? options.targetUrl.split('?')[0] : '';
     
     const [historyData, inputFileCount] = await Promise.all([
       getHistory(username),
@@ -228,9 +231,13 @@ async function displayDataset(username, dataset) {
     
     if (resultFiles.length === 0 && inputFileCount === 0) {
       if (fileList) fileList.innerHTML = '<div class="empty-message">该数据集中暂无文件，请上传。</div>';
+      if (window.webTools && window.webTools.updateToolButtonsState) {
+        window.webTools.updateToolButtonsState();
+      }
       return;
     }
     
+    let targetFileViewerHandler = null;
     // 显示results中的文件
     resultFiles.forEach(fileUrl => {
       if (!fileList) return;
@@ -356,10 +363,27 @@ async function displayDataset(username, dataset) {
       item.appendChild(btnShow);
       item.appendChild(btnDelete);
       fileList.appendChild(item);
+
+      const plainFileUrl = fileUrl.split('?')[0];
+      // 后端有精确文件名或 URL 时优先精确匹配，避免同显示名图片误命中。
+      const hasExactTarget = Boolean(targetStoredFilename || targetUrl);
+      const isExactTarget = (
+        (targetStoredFilename && decodedFileName === targetStoredFilename) ||
+        (targetUrl && plainFileUrl === targetUrl)
+      );
+      const isTargetFile = isExactTarget || (
+        !hasExactTarget && targetFilename && displayFileName === targetFilename
+      );
+      if (isTargetFile) {
+        targetFileViewerHandler = btnShow.onclick;
+      }
     });
     
-    // 显示第一个文件的图像
-    if (resultFiles.length > 0) {
+    if (targetFileViewerHandler) {
+      // 工具生成图片后优先显示目标结果，避免刷新后又跳回第一张图。
+      await targetFileViewerHandler();
+    } else if (resultFiles.length > 0) {
+      // 没有指定目标时显示第一个文件的图像。
       const firstFileUrl = resultFiles[0];
       const decodedFirst = decodeURIComponent(firstFileUrl.split('/').pop().split('?')[0]);
       const isFirstToolImage = isToolResultFile(decodedFirst);
@@ -397,6 +421,9 @@ async function displayDataset(username, dataset) {
     // 更新下载按钮状态
     if (window.downloadManager && window.downloadManager.updateDownloadButtonState) {
       window.downloadManager.updateDownloadButtonState();
+    }
+    if (window.webTools && window.webTools.updateToolButtonsState) {
+      window.webTools.updateToolButtonsState();
     }
 
     await continuePendingProcessIfNeeded(username, dataset);
@@ -470,6 +497,9 @@ function updateFileCounts(inputCount, resultCount) {
   // 更新下载按钮状态
   if (window.downloadManager && window.downloadManager.updateDownloadButtonState) {
     window.downloadManager.updateDownloadButtonState();
+  }
+  if (window.webTools && window.webTools.updateToolButtonsState) {
+    window.webTools.updateToolButtonsState();
   }
 }
 

@@ -12,6 +12,7 @@
   let multiIvModal;
   let stateSyncTimer;
   const TOOL_MODAL_IDS = ['jcFitToolModal', 'multiIvToolModal'];
+  const TOOL_OUTPUT_INVALID_CHARS = '<>:"/\\|?*';
 
   // 按 id 获取页面元素，避免重复书写 document.getElementById。
   function getElement(id) {
@@ -70,11 +71,70 @@
     errorEl.style.display = 'none';
   }
 
+  // 显示指定弹窗内的错误提示。
+  function showError(id, message) {
+    const errorEl = getElement(id);
+    if (!errorEl) return;
+    errorEl.textContent = message || '';
+    errorEl.style.display = message ? 'block' : 'none';
+  }
+
+  // 隐藏指定弹窗内的 warning 提示。
+  function hideWarning(id) {
+    const warningEl = getElement(id);
+    if (!warningEl) return;
+    warningEl.textContent = '';
+    warningEl.style.display = 'none';
+  }
+
+  // 显示指定弹窗内的 warning 提示。
+  function showWarning(id, message) {
+    const warningEl = getElement(id);
+    if (!warningEl) return;
+    warningEl.textContent = message || '';
+    warningEl.style.display = message ? 'block' : 'none';
+  }
+
   // 提示用户先选择用户和数据集。
   function showDatasetRequiredMessage() {
     if (window.showProcessResult) {
       window.showProcessResult('请先选择用户和数据集', false);
     }
+  }
+
+  // 校验工具输出文件名主体，后端会自动补充 .png。
+  function validateToolOutputFilename(filename) {
+    const value = (filename || '').trim();
+    if (!value) return '输出文件名不能为空';
+    if (value.includes('.')) return '输出文件名不能包含点号，后台会自动补充 .png';
+    if (/[\x00-\x1F\x7F]/.test(value)) return '输出文件名不能包含控制字符';
+
+    const invalidChar = Array.from(value).find(char => TOOL_OUTPUT_INVALID_CHARS.includes(char));
+    if (invalidChar) return `输出文件名包含非法字符: ${invalidChar}`;
+    return '';
+  }
+
+  // 将输入文本解析为正数。
+  function parsePositiveNumberText(text, fieldName) {
+    const valueText = (text || '').trim();
+    const value = Number(valueText);
+    if (!valueText || !Number.isFinite(value) || value <= 0) {
+      return {
+        value: null,
+        error: `${fieldName}必须是正数`
+      };
+    }
+    return {
+      value,
+      error: ''
+    };
+  }
+
+  // 用较短文本显示预填 Ic 数值，避免输入框内出现过长小数。
+  function formatPrefillNumber(value) {
+    const numberValue = Number(value);
+    if (!Number.isFinite(numberValue)) return '';
+    return Number.parseFloat(numberValue.toPrecision(8)).toString();
   }
 
   // 判断两个工具弹窗中是否有一个处于打开状态。
@@ -119,42 +179,71 @@
   }
 
   // 创建 Jc 表格中的文本输入框。
-  function createTextInput(value = '') {
+  function createTextInput(value = '', placeholder = '') {
     const input = document.createElement('input');
     input.className = 'form-control form-control-sm';
     input.type = 'text';
+    input.inputMode = 'decimal';
     input.value = value;
+    input.placeholder = placeholder;
+    input.addEventListener('input', validateJcFitForm);
     return input;
   }
 
-  // 渲染 Jc 拟合弹窗的临时表格行。
-  function renderJcFitSkeletonRows() {
+  // 更新 Jc 表格删除按钮状态，确保至少保留一行。
+  function updateJcDeleteButtons() {
+    const tbody = getElement('jcFitRows');
+    if (!tbody) return;
+
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    rows.forEach(function(row) {
+      const removeButton = row.querySelector('.jc-row-remove');
+      if (removeButton) removeButton.disabled = rows.length <= 1;
+    });
+  }
+
+  // 新增一行 Jc 拟合参数输入。
+  function appendJcFitRow(sizeValue = '', icValue = '') {
+    const tbody = getElement('jcFitRows');
+    if (!tbody) return;
+
+    const tr = document.createElement('tr');
+
+    const sizeCell = document.createElement('td');
+    sizeCell.appendChild(createTextInput(sizeValue, '尺寸'));
+
+    const icCell = document.createElement('td');
+    icCell.appendChild(createTextInput(icValue, 'Ic'));
+
+    const actionCell = document.createElement('td');
+    actionCell.className = 'text-end';
+    const removeButton = document.createElement('button');
+    removeButton.className = 'btn btn-outline-secondary btn-sm jc-row-remove';
+    removeButton.type = 'button';
+    removeButton.textContent = '删除';
+    removeButton.addEventListener('click', function() {
+      tr.remove();
+      updateJcDeleteButtons();
+      validateJcFitForm();
+    });
+    actionCell.appendChild(removeButton);
+
+    tr.append(sizeCell, icCell, actionCell);
+    tbody.appendChild(tr);
+    updateJcDeleteButtons();
+  }
+
+  // 渲染 Jc 拟合弹窗的表格行。
+  function renderJcFitRows(rows) {
     const tbody = getElement('jcFitRows');
     if (!tbody) return;
 
     tbody.innerHTML = '';
-    for (let rowIndex = 0; rowIndex < 5; rowIndex += 1) {
-      // 阶段 7 先生成可编辑骨架行，后续阶段会接入预填、增删和校验。
-      const tr = document.createElement('tr');
-
-      const sizeCell = document.createElement('td');
-      sizeCell.appendChild(createTextInput());
-
-      const icCell = document.createElement('td');
-      icCell.appendChild(createTextInput());
-
-      const actionCell = document.createElement('td');
-      actionCell.className = 'text-end';
-      const removeButton = document.createElement('button');
-      removeButton.className = 'btn btn-outline-secondary btn-sm';
-      removeButton.type = 'button';
-      removeButton.textContent = '删除';
-      removeButton.disabled = true;
-      actionCell.appendChild(removeButton);
-
-      tr.append(sizeCell, icCell, actionCell);
-      tbody.appendChild(tr);
-    }
+    const normalizedRows = rows && rows.length ? rows : Array.from({ length: 5 }, () => ({ size: '', ic: '' }));
+    normalizedRows.forEach(function(row) {
+      appendJcFitRow(row.size || '', row.ic || '');
+    });
+    validateJcFitForm();
   }
 
   // 渲染多 IV 绘图弹窗的文件列表占位内容。
@@ -167,6 +256,83 @@
     emptyState.className = 'tool-empty-state';
     emptyState.textContent = '暂无可选文件';
     fileList.appendChild(emptyState);
+  }
+
+  // 读取并校验 Jc 拟合表单，返回可直接提交给后端的参数。
+  function getJcFitFormData() {
+    const outputFilename = (getElement('jcToolOutputFilename')?.value || '').trim();
+    const title = (getElement('jcToolPlotTitle')?.value || '').trim();
+    const junctionShape = getElement('jcToolJunctionShape')?.value || 'circle';
+    const icUnit = getElement('jcToolIcUnit')?.value || 'uA';
+    const filenameError = validateToolOutputFilename(outputFilename);
+    if (filenameError) {
+      return {
+        valid: false,
+        error: filenameError
+      };
+    }
+
+    const sizes = [];
+    const icValues = [];
+    const rows = Array.from(getElement('jcFitRows')?.querySelectorAll('tr') || []);
+    for (let index = 0; index < rows.length; index += 1) {
+      const inputs = rows[index].querySelectorAll('input');
+      const sizeText = (inputs[0]?.value || '').trim();
+      const icText = (inputs[1]?.value || '').trim();
+
+      if (!sizeText && !icText) continue;
+      if (!sizeText || !icText) {
+        return {
+          valid: false,
+          error: `第 ${index + 1} 行：结尺寸和 Ic 必须同时填写`
+        };
+      }
+
+      const sizeResult = parsePositiveNumberText(sizeText, `第 ${index + 1} 行结尺寸`);
+      if (sizeResult.error) {
+        return {
+          valid: false,
+          error: sizeResult.error
+        };
+      }
+
+      const icResult = parsePositiveNumberText(icText, `第 ${index + 1} 行 Ic`);
+      if (icResult.error) {
+        return {
+          valid: false,
+          error: icResult.error
+        };
+      }
+
+      sizes.push(sizeResult.value);
+      icValues.push(icResult.value);
+    }
+
+    if (sizes.length < 2) {
+      return {
+        valid: false,
+        error: 'Jc 拟合至少需要 2 组有效数据'
+      };
+    }
+
+    return {
+      valid: true,
+      outputFilename,
+      title,
+      junctionShape,
+      icUnit,
+      sizes,
+      icValues
+    };
+  }
+
+  // 即时校验 Jc 拟合表单并更新生成按钮状态。
+  function validateJcFitForm() {
+    const result = getJcFitFormData();
+    const submitButton = getElement('btnSubmitJcFitTool');
+    showError('jcToolError', result.valid ? '' : result.error);
+    if (submitButton) submitButton.disabled = !result.valid;
+    return result;
   }
 
   // 重置工具弹窗的位置，避免上次拖动影响下一次打开。
@@ -258,6 +424,46 @@
     modalEl.dataset.draggableReady = '1';
   }
 
+  // 根据后端预填结果刷新 Jc 表格。
+  function applyJcFitPrefill(prefillData) {
+    const icValues = Array.isArray(prefillData.ic_values) ? prefillData.ic_values : [];
+    const icUnit = prefillData.ic_unit || 'uA';
+    const warnings = Array.isArray(prefillData.warnings) ? prefillData.warnings : [];
+
+    setValue('jcToolIcUnit', icUnit);
+    updateJcIcUnitHeader();
+    if (warnings.length > 0) {
+      showWarning('jcToolWarning', warnings.join('\n'));
+    }
+
+    if (icValues.length > 0) {
+      renderJcFitRows(icValues.map(function(value) {
+        return {
+          size: '',
+          ic: formatPrefillNumber(value)
+        };
+      }));
+    } else {
+      renderJcFitRows();
+    }
+  }
+
+  // 加载 Jc 拟合弹窗的 Ic 预填数据。
+  async function loadJcFitPrefill(username, dataset) {
+    try {
+      const prefillData = await getJcFitPrefill(username, dataset);
+      if (!prefillData.success) {
+        validateJcFitForm();
+        showError('jcToolError', prefillData.message || '读取 Ic 预填数据失败');
+        return;
+      }
+      applyJcFitPrefill(prefillData);
+    } catch (error) {
+      validateJcFitForm();
+      showError('jcToolError', `读取 Ic 预填数据失败：${error.message}`);
+    }
+  }
+
   // 重置 Jc 拟合弹窗的默认值和基础 DOM。
   function resetJcFitModal() {
     setValue('jcToolOutputFilename', 'jc_fit');
@@ -265,8 +471,11 @@
     setValue('jcToolJunctionShape', 'circle');
     setValue('jcToolIcUnit', 'uA');
     updateJcIcUnitHeader();
+    hideWarning('jcToolWarning');
     hideError('jcToolError');
-    renderJcFitSkeletonRows();
+    renderJcFitRows();
+    const addButton = getElement('btnAddJcRow');
+    if (addButton) addButton.disabled = false;
   }
 
   // 重置多 IV 绘图弹窗的默认值和基础 DOM。
@@ -279,8 +488,102 @@
     renderMultiIvSkeletonList();
   }
 
+  // 刷新当前数据集结果列表。
+  async function refreshCurrentDataset(username, dataset, target = {}) {
+    if (window.datasetManager && window.datasetManager.displayDataset) {
+      await window.datasetManager.displayDataset(username, dataset, target);
+    }
+  }
+
+  // 设置 Jc 提交按钮的加载状态。
+  function setJcSubmitLoading(isLoading) {
+    const submitButton = getElement('btnSubmitJcFitTool');
+    if (!submitButton) return;
+    submitButton.textContent = isLoading ? '生成中...' : '生成图片';
+    submitButton.disabled = isLoading || !getJcFitFormData().valid;
+  }
+
+  // 组装 Jc 拟合提交给后端的请求参数。
+  function buildJcFitPayload(formData, overwrite = false) {
+    return {
+      username: getCurrentUser(),
+      dataset: getCurrentDataset(),
+      output_filename: formData.outputFilename,
+      title: formData.title,
+      junction_shape: formData.junctionShape,
+      ic_unit: formData.icUnit,
+      sizes_um: formData.sizes,
+      ic_values: formData.icValues,
+      overwrite
+    };
+  }
+
+  // 调用后端生成 Jc 拟合图片。
+  async function submitJcFitPayload(formData, overwrite = false) {
+    return await createJcFitPlot(buildJcFitPayload(formData, overwrite));
+  }
+
+  // 处理 Jc 生成成功后的弹窗关闭和数据集刷新。
+  async function handleJcFitSuccess(result) {
+    const username = getCurrentUser();
+    const dataset = getCurrentDataset();
+    if (jcFitModal) jcFitModal.hide();
+    // 刷新后直接定位到本次生成的工具图片，而不是回到结果列表第一张图。
+    await refreshCurrentDataset(username, dataset, {
+      targetFilename: result.filename || '',
+      targetStoredFilename: result.stored_filename || '',
+      targetUrl: result.img_url || ''
+    });
+    if (window.showProcessResult) {
+      window.showProcessResult(`Jc 拟合图片已生成：${result.filename || 'jc_fit.png'}`, true);
+    }
+  }
+
+  // 处理 Jc 拟合弹窗的生成图片按钮点击。
+  async function handleJcFitSubmit() {
+    const formData = validateJcFitForm();
+    if (!formData.valid) return;
+
+    setJcSubmitLoading(true);
+    try {
+      const checkResult = await checkToolOutputFile(
+        getCurrentUser(),
+        getCurrentDataset(),
+        formData.outputFilename
+      );
+      if (!checkResult.success) {
+        showError('jcToolError', checkResult.message || '检查同名图片失败');
+        return;
+      }
+
+      let overwrite = false;
+      if (checkResult.exists) {
+        overwrite = confirm(`图片 ${checkResult.filename || formData.outputFilename + '.png'} 已存在，是否覆盖？`);
+        if (!overwrite) return;
+      }
+
+      let result = await submitJcFitPayload(formData, overwrite);
+      if (result.conflict && !overwrite) {
+        overwrite = confirm(`图片 ${result.filename || formData.outputFilename + '.png'} 已存在，是否覆盖？`);
+        if (!overwrite) return;
+        result = await submitJcFitPayload(formData, true);
+      }
+
+      if (!result.success) {
+        showError('jcToolError', result.message || 'Jc 拟合图片生成失败');
+        return;
+      }
+
+      await handleJcFitSuccess(result);
+    } catch (error) {
+      showError('jcToolError', `Jc 拟合图片生成失败：${error.message}`);
+    } finally {
+      setJcSubmitLoading(false);
+    }
+  }
+
   // 打开 Jc 拟合弹窗。
-  function openJcFitModal() {
+  async function openJcFitModal() {
     if (!hasSelectedDataset()) {
       showDatasetRequiredMessage();
       updateToolButtonsState();
@@ -291,6 +594,7 @@
     if (jcFitModal) {
       jcFitModal.show();
     }
+    await loadJcFitPrefill(getCurrentUser(), getCurrentDataset());
   }
 
   // 打开多 IV 绘图弹窗。
@@ -309,9 +613,15 @@
 
   // 根据当前用户和数据集选择状态启用或禁用工具按钮。
   function updateToolButtonsState() {
-    const disabled = !hasSelectedDataset();
-    if (btnJcFitTool) btnJcFitTool.disabled = disabled;
-    if (btnMultiIvTool) btnMultiIvTool.disabled = disabled;
+    const hasDataset = hasSelectedDataset();
+    const fileCounts = window.datasetManager && window.datasetManager.getFileCounts
+      ? window.datasetManager.getFileCounts()
+      : { inputCount: 0 };
+    const hasInputFiles = Number(fileCounts.inputCount || 0) > 0;
+
+    // Jc 可以完全手动输入，只要求当前选中了数据集；多 IV 绘图必须依赖数据集内的原始文件。
+    if (btnJcFitTool) btnJcFitTool.disabled = !hasDataset;
+    if (btnMultiIvTool) btnMultiIvTool.disabled = !hasDataset || !hasInputFiles;
   }
 
   // 安排多次按钮状态刷新，以覆盖数据集异步加载完成的时间差。
@@ -344,7 +654,6 @@
   function bindSelectionEvents() {
     const userSelect = getElement('username');
     const datasetSelect = getElement('dataset');
-    const jcIcUnitSelect = getElement('jcToolIcUnit');
 
     if (userSelect) {
       userSelect.addEventListener('change', scheduleToolButtonsUpdate);
@@ -352,8 +661,32 @@
     if (datasetSelect) {
       datasetSelect.addEventListener('change', updateToolButtonsState);
     }
+  }
+
+  // 绑定 Jc 拟合弹窗内部控件事件。
+  function bindJcFitEvents() {
+    const outputFilenameInput = getElement('jcToolOutputFilename');
+    const jcIcUnitSelect = getElement('jcToolIcUnit');
+    const addButton = getElement('btnAddJcRow');
+    const submitButton = getElement('btnSubmitJcFitTool');
+
+    if (outputFilenameInput) {
+      outputFilenameInput.addEventListener('input', validateJcFitForm);
+    }
     if (jcIcUnitSelect) {
-      jcIcUnitSelect.addEventListener('change', updateJcIcUnitHeader);
+      jcIcUnitSelect.addEventListener('change', function() {
+        updateJcIcUnitHeader();
+        validateJcFitForm();
+      });
+    }
+    if (addButton) {
+      addButton.addEventListener('click', function() {
+        appendJcFitRow();
+        validateJcFitForm();
+      });
+    }
+    if (submitButton) {
+      submitButton.addEventListener('click', handleJcFitSubmit);
     }
   }
 
@@ -393,6 +726,7 @@
     btnJcFitTool.addEventListener('click', openJcFitModal);
     btnMultiIvTool.addEventListener('click', openMultiIvModal);
     bindSelectionEvents();
+    bindJcFitEvents();
     scheduleToolButtonsUpdate();
     initialized = true;
   }
