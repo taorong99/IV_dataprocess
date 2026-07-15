@@ -102,6 +102,11 @@ def plot_IV_func(
     else: 
         plt.plot(V_pfit_plot, I_plot, label=f'R_+={R_fitp:.4g} Ω, V_intercept={intercp_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
         plt.plot(V_mfit_plot, I_plot, label=f'R_-={R_fitm:.4g} Ω, V_intercept={intercm_plot:.2f} '+ intercp_suffix + 'V', linestyle=':', color='gray')
+        if np.ptp(np.concatenate((V_pfit_plot, V_mfit_plot))) > np.ptp(V_plot): 
+            # 拟合线V太大，缩小V轴显示范围
+            V_plot_center = (V_plot.max() + V_plot.min()) / 2
+            V_plot_half_range = np.ptp(V_plot) * 0.55
+            plt.xlim(V_plot_center - V_plot_half_range, V_plot_center + V_plot_half_range)
 
     # Vg 和 Rsg 示意线
     if curve_type == 'JJu':
