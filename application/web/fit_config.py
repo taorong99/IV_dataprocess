@@ -56,7 +56,8 @@ def _config_path(folder):
 def load_config(folder):
     path = _config_path(folder)
     if not path.exists():
-        return {"schema_version": 1, "fit_state": "unfitted", "settings": dict(DEFAULT_SETTINGS)}
+        return {"schema_version": 1, "fit_state": "unfitted", "settings_pending": False,
+                "settings": dict(DEFAULT_SETTINGS)}
     with path.open(encoding="utf-8") as stream:
         config = json.load(stream)
     if not isinstance(config, dict) or config.get("schema_version", 1) != 1:
@@ -64,7 +65,12 @@ def load_config(folder):
     state = config.get("fit_state", "unfitted")
     if state not in ("unfitted", "fitted"):
         raise ValueError("分析设置文件中的拟合状态非法")
+    # 旧配置无法区分数据变化与设置变化，缺失时不推断“设置已修改”。
+    pending = config.get("settings_pending", False)
+    if not isinstance(pending, bool):
+        raise ValueError("分析设置文件中的 settings_pending 必须为布尔值")
     return {"schema_version": 1, "fit_state": state,
+            "settings_pending": pending if state == "unfitted" else False,
             "settings": validate_settings(config.get("settings", {}))}
 
 
@@ -73,11 +79,18 @@ def config_exists(folder):
     return _config_path(folder).is_file()
 
 
-def save_config(folder, settings, fit_state="unfitted"):
+def save_config(folder, settings, fit_state="unfitted", settings_pending=None):
     if fit_state not in ("unfitted", "fitted"):
         raise ValueError("拟合状态非法")
+    settings = validate_settings(settings)
+    if settings_pending is None:
+        previous = load_config(folder)
+        settings_pending = previous["settings_pending"] or settings != previous["settings"]
+    if not isinstance(settings_pending, bool):
+        raise ValueError("settings_pending 必须为布尔值")
     config = {"schema_version": 1, "fit_state": fit_state,
-              "settings": validate_settings(settings)}
+              "settings_pending": settings_pending if fit_state == "unfitted" else False,
+              "settings": settings}
     path = _config_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = None
@@ -97,7 +110,9 @@ def save_config(folder, settings, fit_state="unfitted"):
 
 
 def mark_unfitted(folder):
-    return save_config(folder, load_config(folder)["settings"])
+    """输入/结果发生变化，只标记本轮不完整，保留设置本身的待拟合标记。"""
+    previous = load_config(folder)
+    return save_config(folder, previous["settings"], settings_pending=previous["settings_pending"])
 
 
 def build_pipeline_config(settings):

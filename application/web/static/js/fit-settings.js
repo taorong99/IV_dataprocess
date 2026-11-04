@@ -27,8 +27,8 @@ window.fitSettings = (() => {
     byId('btnSaveFitSettings').disabled = disabled;
     byId('btnResetFitSettings').disabled = disabled;
     const status = byId('fitSettingsStatus');
-    // 旧数据集无配置时只展示默认参数，不把未知的历史状态说成设置已修改。
-    const needsRefit = config?.fit_state === 'unfitted' && config?.config_exists !== false;
+    // 只有设置本身待生效才提示；文件变化引起的 unfitted 不代表设置有变化。
+    const needsRefit = config?.fit_state === 'unfitted' && config?.settings_pending === true;
     status.textContent = running ? '拟合中…' : loading ? '加载设置中…' : saving ? '保存中…' :
       [dirty ? '设置未保存' : '', needsRefit ? '设置已修改，重新拟合后生效' : ''].filter(Boolean).join('；');
     status.className = `small ${dirty || needsRefit ? 'text-danger' : 'text-muted'}`;
@@ -143,8 +143,11 @@ window.fitSettings = (() => {
   }
 
   function setRunning(value) {
+    const settings = value ? getSettings() : null;
     running = value;
     if (value) {
+      config.settings_pending = config.settings_pending === true ||
+        settings.v_sg !== config.settings.v_sg || settings.rsg_method !== config.settings.rsg_method;
       config.fit_state = 'unfitted';
       config.config_exists = true;
       showError();
@@ -162,6 +165,8 @@ window.fitSettings = (() => {
   function applyResult(response) {
     if (!config) return;
     config.fit_state = response.fit_state === 'fitted' ? 'fitted' : 'unfitted';
+    if (typeof response.settings_pending === 'boolean') config.settings_pending = response.settings_pending;
+    if (config.fit_state === 'fitted') config.settings_pending = false;
     if (response.settings) {
       config.settings = response.settings;
       fill(response.settings);

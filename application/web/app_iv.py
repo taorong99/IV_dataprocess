@@ -1441,15 +1441,17 @@ def process_files():
     timestamp = int(time.time())
     
     try:
+        previous_config = load_config(batch_input_folder)
         raw_settings = request.form.get("analysis_config")
         settings = (validate_settings(json.loads(raw_settings)) if raw_settings is not None
-                    else load_config(batch_input_folder)["settings"])
+                    else previous_config["settings"])
         config = build_pipeline_config(settings)
+        settings_pending = previous_config["settings_pending"] or settings != previous_config["settings"]
     except (ValueError, TypeError) as error:
         return jsonify(success=False, message=f"分析设置无效: {error}"), 400
 
     try:
-        fit_config = save_config(batch_input_folder, settings)
+        fit_config = save_config(batch_input_folder, settings, settings_pending=settings_pending)
         input_files = _input_files_for_iv_fit(batch_input_folder)
         # 使用新的批量IV拟合函数处理整个文件夹
         processing_results = process_iv_data(batch_input_folder, batch_result_folder, config)
@@ -1513,6 +1515,7 @@ def process_files():
             "errors": 1,
             "results": [],
             "fit_state": "unfitted",
+            "settings_pending": settings_pending,
             "settings": settings
         })
     
@@ -1523,6 +1526,7 @@ def process_files():
         "errors": error_count,
         "results": results,
         "fit_state": fit_config["fit_state"],
+        "settings_pending": fit_config["settings_pending"],
         "settings": fit_config["settings"],
         "timestamp": timestamp
     })
