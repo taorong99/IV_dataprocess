@@ -103,53 +103,67 @@ def fit_R_func(curve_type: str, I: np.ndarray, V: np.ndarray, V_g: float,
     return float(R_fitp), float(R_fitm), float(Vintcp_p), float(Vintcp_m)
 
 
-def get_Rsg_func(curve_type: str, segms: list, V_sg: float) -> tuple[float, float, float, float, float, float]:
-    """根据JJu类型曲线的回滞段, 得到subgap电阻的Rsg_p和Rsg_m.
-    Rsg_p和Rsg_m是在V=±V_sg处的电阻值.
-    如果V_sg正好在数据中, 则直接取该点的I值计算Rsg = V_sg/I.
-    如果V_sg不在数据中, 则取V_sg左右两个点, 并作线性插值得到I_sg. 计算Rsg = V_sg/I_sg.
+def get_Rsg_func(curve_type: str, segms: list, V_sg: float = 2.0e-3,
+                 rsg_method: str = "static", *, return_isg: bool = False) -> tuple:
+    """提取 JJu 正负回扫支路的 Rsg，电压/电流单位为 V/A。
 
-    Args:
-        curve_type (str): 曲线类型. 仅在此等于 'JJu' 且包含回滞阶段时有效.
-        segms (list[dict]): 数据四段切割的词典.
-        V_sg (float): 计算Rsg所需的电压位置.
+    static 在 ±V_sg 直接取点或两侧插值，计算 V/I。
+    differential 取±V_sg左右最近点；精确命中时加入命中点，
+    共两点或三点拟合 V = Rsg * I + b。
+    Isg 为拟合线在V_sg处的电流，三点拟合时不强制穿过实测命中点。
 
-    Returns:
-        tuple[float, float, float, float, float, float]: 提取的正逆向分析电阻六元组数据: 
-            - [0]: Rsg_p (float), 正向Rsg.
-            - [1]: V1_p (float), 搜寻 `V_sg` 的前一近似数据电压坐标.
-            - [2]: V2_p (float), 后继点电压坐标.
-            - [3]: Rsg_m (float), 负向Rsg.
-            - [4]: V1_m (float), 负向起始电压坐标.
-            - [5]: V2_m (float), 负向后继点电压坐标.
+    默认返回 (Rsg_p, V1_p, V2_p, Rsg_m, V1_m, V2_m) 六元组。
+    return_isg=True 时附加 (Isg_p, Isg_m)，无效侧 Isg 为 None。
     """
-    if curve_type != 'JJu' or not segms:
-        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-        
-    Ip, Vp = (segms[1]['I'], segms[1]['V'])
-    Im, Vm = (segms[3]['I'], segms[3]['V'])
-    Ip, Vp = (Ip[np.argsort(Vp)], Vp[np.argsort(Vp)])
-    Im, Vm = (Im[np.argsort(Vm)], Vm[np.argsort(Vm)])
-    Rsg_result = [0.0] * 6
-    
-    for n, I, V, target_V in zip([0, 1], [Ip, Im], [Vp, Vm], [V_sg, -V_sg]):
-        if len(I) < 2:
-            continue
-        if target_V in V:
-            I_val = I[V == target_V][0]
-            V1, V2 = (target_V, target_V)
-        else:
-            lt_idx = np.where(V < target_V)[0]
-            gt_idx = np.where(V > target_V)[0]
-            if len(lt_idx) == 0 or len(gt_idx) == 0:
+    if rsg_method not in ("static", "differential"):
+        raise ValueError(f"Unknown rsg_method: {rsg_method!r}")
+    result, isg = [0.0] * 6, [None, None]
+    if curve_type == 'JJu' and segms and len(segms) >= 4:
+        for side, segment, target in ((0, segms[1], V_sg), (1, segms[3], -V_sg)):
+            I, V = np.asarray(segment['I']), np.asarray(segment['V'])
+            finite = np.isfinite(I) & np.isfinite(V)
+            I, V = I[finite], V[finite]
+            if len(I) < 2:
                 continue
-            l_index, u_index = (lt_idx[-1], gt_idx[0])
-            I1, I2 = (I[l_index], I[u_index])
-            V1, V2 = (V[l_index], V[u_index])
-            I_val = I1 + (I2 - I1) / (V2 - V1) * (target_V - V1) if V2 != V1 else I1
-        Rsg = target_V / I_val if I_val != 0 else 0.0
-        Rsg_result[n * 3] = float(Rsg)
-        Rsg_result[n * 3 + 1] = float(V1)
-        Rsg_result[n * 3 + 2] = float(V2)
-        
-    return tuple(Rsg_result)
+            with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+                if rsg_method == 'static':
+                    # 保留旧 static 的排序和插值行为。
+                    order = np.argsort(V)
+                    I, V = I[order], V[order]
+                    exact = np.flatnonzero(V == target)
+                    if len(exact):
+                        first = second = exact[0]
+                        current = I[first]
+                    else:
+                        lower, upper = np.flatnonzero(V < target), np.flatnonzero(V > target)
+                        if not len(lower) or not len(upper):
+                            continue
+                        first, second = lower[-1], upper[0]
+                        current = I[first] + (I[second] - I[first]) / (V[second] - V[first]) * (target - V[first])
+                    resistance = target / current if current != 0 else np.nan
+                else:
+                    exact = np.flatnonzero(V == target)
+                    lower, upper = np.flatnonzero(V < target), np.flatnonzero(V > target)
+                    if not len(lower) or not len(upper):
+                        continue
+                    first = lower[np.argmax(V[lower])]
+                    second = upper[np.argmin(V[upper])]
+                    selected = [first, exact[0], second] if len(exact) else [first, second]
+                    fit_i, fit_v = I[selected], V[selected]
+                    if len(selected) == 2:
+                        di, dv = fit_i[1] - fit_i[0], fit_v[1] - fit_v[0]
+                        if di == 0 or not np.isfinite(di) or not np.isfinite(dv):
+                            continue
+                        resistance = dv / di
+                        intercept = fit_v[0] - resistance * fit_i[0]
+                    else:
+                        if np.all(fit_i == fit_i[0]):
+                            continue
+                        resistance, intercept, _, _, _ = linregress(fit_i, fit_v)
+                    current = ((target - intercept) / resistance if resistance != 0 else
+                               np.mean(fit_i) if target == intercept else np.nan)
+                if not np.isfinite(resistance) or not np.isfinite(current):
+                    continue
+            result[side * 3:side * 3 + 3] = [float(resistance), float(V[first]), float(V[second])]
+            isg[side] = float(current)
+    return tuple(result) + tuple(isg) if return_isg else tuple(result)

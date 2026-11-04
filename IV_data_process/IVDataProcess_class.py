@@ -240,6 +240,7 @@ class IVDataProcess:
         data_sep: str = None,
         V_g: float = 2.8e-3,
         V_sg: float = 2.0e-3,
+        rsg_method: str = "static",
     ):
         """
         类初始化函数
@@ -251,6 +252,8 @@ class IVDataProcess:
             V_unit(float): 电压单位, 默认为V.
             data_sep(float): IV数据分隔符, 默认为None, 会自动判断. 手动指定后, 会直接使用该分隔符读取数据文件.
             V_g(float): 结的gap电压, 默认为2.8e-3V. 这个gap电压将用于判断IV曲线的类型, 以及画图时给出V_g的位置, 目前没有自动判断gap电压的功能.
+            V_sg(float): Rsg 目标电压幅值，单位 V，默认 2e-3.
+            rsg_method(str): Rsg 计算方式，static（默认）或 differential.
         """
         self.file_path = file_path
         self.data_type = data_type
@@ -259,6 +262,7 @@ class IVDataProcess:
         self.data_sep = data_sep
         self.V_g = V_g
         self.V_sg = V_sg
+        self.rsg_method = rsg_method
         self.filename = os.path.basename(file_path)
         self.V_offset = 0.0
         self.config = PipelineConfig(
@@ -268,6 +272,7 @@ class IVDataProcess:
             data_sep=data_sep,
             v_g=V_g,
             v_sg=V_sg,
+            rsg_method=rsg_method,
         )
         self.results = IVAnalysisResults()
         self.input_check()
@@ -281,6 +286,7 @@ class IVDataProcess:
         self.data_sep = config.data_sep
         self.V_g = config.v_g
         self.V_sg = config.v_sg
+        self.rsg_method = config.rsg_method
         self.n_convolve = config.n_convolve
 
     def run_pipeline(self, config: PipelineConfig = None) -> None:
@@ -607,7 +613,7 @@ class IVDataProcess:
 
         curve_type = self._ensure_curve_type()
         segms = self._ensure_segments()
-        result = run_rsg_analysis(curve_type, segms, self.V_sg)
+        result = run_rsg_analysis(curve_type, segms, self.V_sg, self.rsg_method)
         self.results.rsg = result
         return None
 
@@ -692,6 +698,10 @@ class IVDataProcess:
             Vg_fitp,
             Vg_fitm,
             save_fig,
+            V_sg=self.results.rsg.v_sg if self.results.rsg.v_sg is not None else self.V_sg,
+            Isg_p=self.results.rsg.isg_p,
+            Isg_m=self.results.rsg.isg_m,
+            rsg_method=self.results.rsg.rsg_method,
         )
         return None
 

@@ -60,7 +60,11 @@ def plot_IV_func(
     linestyle: str = None,
     Vg_fitp: float = None,
     Vg_fitm: float = None,
-    save_fig: bool = False
+    save_fig: bool = False,
+    V_sg: float = 2.0e-3,
+    Isg_p: float | None = None,
+    Isg_m: float | None = None,
+    rsg_method: str = 'static',
 ):
     Ic_1, Ic_2, R_fitp, R_fitm, Vintcp_p, Vintcp_m = fit_result
     I, V = I_data, V_data
@@ -111,11 +115,28 @@ def plot_IV_func(
     # Vg 和 Rsg 示意线
     if curve_type == 'JJu':
         _plot_vg_fit_lines(Vg_fitp, Vg_fitm, V_plot_multiplier, I_plot)
-        try:
-            plt.plot(V[I>0]/V_plot_multiplier, V[I>0]/Rsg_p/I_plot_multiplier, label=f'Rsg_p={Rsg_p:.1f} Ω, Rsg_m={Rsg_m:.1f} Ω', linestyle=':', color='black')
-            plt.plot(V[I<0]/V_plot_multiplier, V[I<0]/Rsg_m/I_plot_multiplier, linestyle=':', color='black')
-        except:
-            print('Rsg plot error')
+        valid_p = Rsg_p is not None and np.isfinite(Rsg_p) and Rsg_p != 0
+        valid_m = Rsg_m is not None and np.isfinite(Rsg_m) and Rsg_m != 0
+        Vintcp_sgp = Vintcp_sgm = 0.0
+        if rsg_method == 'differential':
+            valid_p = valid_p and Isg_p is not None and np.isfinite(Isg_p)
+            valid_m = valid_m and Isg_m is not None and np.isfinite(Isg_m)
+            if valid_p:
+                Vintcp_sgp = V_sg - Rsg_p * Isg_p
+                valid_p = np.isfinite(Vintcp_sgp)
+            if valid_m:
+                Vintcp_sgm = -V_sg - Rsg_m * Isg_m
+                valid_m = np.isfinite(Vintcp_sgm)
+        rsg_label = ', '.join(
+            ([f'Rsg_p={Rsg_p:.1f} Ω'] if valid_p else []) +
+            ([f'Rsg_m={Rsg_m:.1f} Ω'] if valid_m else [])
+        )
+        if valid_p:
+            plt.plot(V[I>0]/V_plot_multiplier, (V[I>0]-Vintcp_sgp)/Rsg_p/I_plot_multiplier,
+                     label=rsg_label, linestyle=':', color='black')
+        if valid_m:
+            plt.plot(V[I<0]/V_plot_multiplier, (V[I<0]-Vintcp_sgm)/Rsg_m/I_plot_multiplier,
+                     label=None if valid_p else rsg_label, linestyle=':', color='black')
     elif curve_type == 'JJa':
         _plot_vg_fit_lines(Vg_fitp, Vg_fitm, V_plot_multiplier, I_plot)
 

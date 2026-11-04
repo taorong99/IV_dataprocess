@@ -272,23 +272,26 @@ def run_resistance_fit(
         )
 
 
-def run_rsg_analysis(curve_type: str, segms: list[dict] | None, v_sg: float) -> RsgResult:
+def run_rsg_analysis(curve_type: str, segms: list[dict] | None, v_sg: float = 2.0e-3,
+                     rsg_method: str = "static") -> RsgResult:
     """将 Rsg 提取纯函数包装为结构化结果对象。"""
 
     if curve_type != "JJu":
         return RsgResult(
             status=ResultStatus.NOT_APPLICABLE,
             v_sg=v_sg,
+            rsg_method=rsg_method,
             issue=ResultIssue(
                 code=IssueCode.CURVE_TYPE_MISMATCH,
                 message="当前曲线类型不适用 Rsg 提取。",
             ),
         )
 
-    if not segms:
+    if not segms or len(segms) < 4:
         return RsgResult(
             status=ResultStatus.INSUFFICIENT_DATA,
             v_sg=v_sg,
+            rsg_method=rsg_method,
             issue=ResultIssue(
                 code=IssueCode.EMPTY_SEGMENT,
                 message="分段数据为空，无法提取 Rsg。",
@@ -296,31 +299,30 @@ def run_rsg_analysis(curve_type: str, segms: list[dict] | None, v_sg: float) -> 
         )
 
     try:
-        result = get_Rsg_func(curve_type, segms, v_sg)
-        if result == (0.0, 0.0, 0.0, 0.0, 0.0, 0.0):
-            return RsgResult(
-                status=ResultStatus.INSUFFICIENT_DATA,
-                v_sg=v_sg,
-                issue=ResultIssue(
-                    code=IssueCode.NO_VALID_POINTS,
-                    message="未找到可用于计算 Rsg 的有效点。",
-                ),
-            )
-
+        rp, v1p, v2p, rm, v1m, v2m, ip, im = get_Rsg_func(
+            curve_type, segms, v_sg, rsg_method, return_isg=True)
+        missing = [side for side, current in (("positive", ip), ("negative", im)) if current is None]
         return RsgResult(
-            status=ResultStatus.OK,
+            status=ResultStatus.INSUFFICIENT_DATA if len(missing) == 2 else ResultStatus.OK,
             v_sg=v_sg,
-            rsg_p=float(result[0]),
-            v1_p=float(result[1]),
-            v2_p=float(result[2]),
-            rsg_m=float(result[3]),
-            v1_m=float(result[4]),
-            v2_m=float(result[5]),
+            rsg_method=rsg_method,
+            rsg_p=rp if ip is not None else None,
+            v1_p=v1p if ip is not None else None, v2_p=v2p if ip is not None else None,
+            isg_p=ip,
+            rsg_m=rm if im is not None else None,
+            v1_m=v1m if im is not None else None, v2_m=v2m if im is not None else None,
+            isg_m=im,
+            issue=ResultIssue(
+                code=IssueCode.NO_VALID_POINTS,
+                message="部分或全部支路未找到可用于计算 Rsg 的有效点。",
+                detail=", ".join(missing),
+            ) if missing else None,
         )
     except Exception as exc:
         return RsgResult(
             status=ResultStatus.ERROR,
             v_sg=v_sg,
+            rsg_method=rsg_method,
             issue=ResultIssue(
                 code=IssueCode.INTERPOLATION_FAILED,
                 message="Rsg 提取失败。",

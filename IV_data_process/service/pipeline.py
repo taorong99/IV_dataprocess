@@ -144,9 +144,11 @@ def run_pipeline(file_path: str, config: PipelineConfig) -> IVAnalysisResults:
     )
 
     if config.run_rsg:
-        results.rsg = run_rsg_analysis(curve_type, segms, config.v_sg)
+        results.rsg = run_rsg_analysis(curve_type, segms, config.v_sg, config.rsg_method)
     else:
         results.rsg.status = ResultStatus.SKIPPED
+        results.rsg.v_sg = config.v_sg
+        results.rsg.rsg_method = config.rsg_method
 
     if not config.run_ic_spread:
         results.ic_spread.status = ResultStatus.SKIPPED

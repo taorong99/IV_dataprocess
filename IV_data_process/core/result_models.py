@@ -116,6 +116,9 @@ class RsgResult:
     v1_m: float | None = None
     v2_m: float | None = None
     issue: ResultIssue | None = None
+    rsg_method: str = "static"
+    isg_p: float | None = None
+    isg_m: float | None = None
 
 
 @dataclass
@@ -162,3 +165,4 @@ class PipelineConfig:
     curve_type_override: str | None = None
     run_rsg: bool = True
     run_ic_spread: bool = True
+    rsg_method: str = "static"
