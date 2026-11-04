@@ -107,63 +107,98 @@ def get_Rsg_func(curve_type: str, segms: list, V_sg: float = 2.0e-3,
                  rsg_method: str = "static", *, return_isg: bool = False) -> tuple:
     """提取 JJu 正负回扫支路的 Rsg，电压/电流单位为 V/A。
 
-    static 在 ±V_sg 直接取点或两侧插值，计算 V/I。
-    differential 取±V_sg左右最近点；精确命中时加入命中点，
+    先查找 ±V_sg 的精确命中，static 命中时直接计算 V/I。
+    否则保留原采样顺序，使用跨过目标电压的第一对相邻点。
+    differential 精确命中时，使用命中点及前后相邻的非命中点，
     共两点或三点拟合 V = Rsg * I + b。
     Isg 为拟合线在V_sg处的电流，三点拟合时不强制穿过实测命中点。
 
     默认返回 (Rsg_p, V1_p, V2_p, Rsg_m, V1_m, V2_m) 六元组。
     return_isg=True 时附加 (Isg_p, Isg_m)，无效侧 Isg 为 None。
+
+    Args:
+        curve_type: 仅 JJu 参与计算。
+        segms: 保持原采样顺序的四段数据，元素包含 I、V 数组。
+        V_sg: 目标电压幅值，正负回扫分别使用 +V_sg、-V_sg。
+        rsg_method: static（V/I）或 differential（拟合 V 对 I 的斜率）。
+        return_isg: 是否额外返回目标电压对应的电流，供带截距绘图使用。
+
+    Returns:
+        默认六元组中，每侧依次为电阻和按电压大小排列的两个端点。
+        旧接口用零值表示无效侧；结构化入口通过额外返回的 Isg=None
+        判断该侧无效，避免把真正的零斜率与失败结果混为一谈。
     """
     if rsg_method not in ("static", "differential"):
         raise ValueError(f"Unknown rsg_method: {rsg_method!r}")
     result, isg = [0.0] * 6, [None, None]
     if curve_type == 'JJu' and segms and len(segms) >= 4:
+        # 两条回扫支路独立计算；一侧无效或精确命中，都不能提前结束另一侧。
         for side, segment, target in ((0, segms[1], V_sg), (1, segms[3], -V_sg)):
             I, V = np.asarray(segment['I']), np.asarray(segment['V'])
             finite = np.isfinite(I) & np.isfinite(V)
+            # 保留原索引，防止过滤 NaN/Inf 后把断点两端误当作相邻采样。
+            sample_indices = np.flatnonzero(finite)
             I, V = I[finite], V[finite]
-            if len(I) < 2:
-                continue
+            exact = np.flatnonzero(V == target)
             with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
-                if rsg_method == 'static':
-                    # 保留旧 static 的排序和插值行为。
-                    order = np.argsort(V)
-                    I, V = I[order], V[order]
-                    exact = np.flatnonzero(V == target)
-                    if len(exact):
-                        first = second = exact[0]
-                        current = I[first]
-                    else:
-                        lower, upper = np.flatnonzero(V < target), np.flatnonzero(V > target)
-                        if not len(lower) or not len(upper):
-                            continue
-                        first, second = lower[-1], upper[0]
-                        current = I[first] + (I[second] - I[first]) / (V[second] - V[first]) * (target - V[first])
+                if rsg_method == 'static' and len(exact):
+                    # 精确命中优先：静态电阻只需该点，不再找邻点或做插值。
+                    first = second = exact[0]
+                    current = I[first]
                     resistance = target / current if current != 0 else np.nan
                 else:
-                    exact = np.flatnonzero(V == target)
-                    lower, upper = np.flatnonzero(V < target), np.flatnonzero(V > target)
-                    if not len(lower) or not len(upper):
-                        continue
-                    first = lower[np.argmax(V[lower])]
-                    second = upper[np.argmin(V[upper])]
-                    selected = [first, exact[0], second] if len(exact) else [first, second]
-                    fit_i, fit_v = I[selected], V[selected]
-                    if len(selected) == 2:
-                        di, dv = fit_i[1] - fit_i[0], fit_v[1] - fit_v[0]
-                        if di == 0 or not np.isfinite(di) or not np.isfinite(dv):
+                    if len(exact):
+                        # 此处只剩差分方法：命中点必须参与三点拟合。
+                        # 前后只跳过重复的命中电压，不从远处的平台借用更近的电压点。
+                        center = exact[0]
+                        before = np.flatnonzero(V[:center] != target)
+                        after = np.flatnonzero(V[center + 1:] != target)
+                        if not len(before) or not len(after):
                             continue
-                        resistance = dv / di
-                        intercept = fit_v[0] - resistance * fit_i[0]
+                        first, second = before[-1], center + 1 + after[0]
+                        # 三点必须来自一个跨过目标的连续邻域；局部折返不满足时本侧无效。
+                        if not ((V[first] < target < V[second]) or (V[second] < target < V[first])):
+                            continue
+                        if np.any(np.diff(sample_indices[first:second + 1]) != 1):
+                            continue
+                        selected = [first, center, second]
                     else:
-                        if np.all(fit_i == fit_i[0]):
+                        # 不按电压排序：同时支持升、降扫描，取原序第一对相邻夹点。
+                        # 这能避免把 5-350.txt 中相隔几百 μA 的平台点连在一起。
+                        crossing = np.flatnonzero(
+                            (((V[:-1] < target) & (V[1:] > target)) |
+                             ((V[:-1] > target) & (V[1:] < target))) &
+                            (np.diff(sample_indices) == 1))
+                        if not len(crossing):
                             continue
-                        resistance, intercept, _, _, _ = linregress(fit_i, fit_v)
-                    current = ((target - intercept) / resistance if resistance != 0 else
-                               np.mean(fit_i) if target == intercept else np.nan)
+                        first, second = crossing[0], crossing[0] + 1
+                        selected = [first, second]
+                    if rsg_method == 'static':
+                        # 用相邻夹点插值得到目标电流，再计算直流电阻 V/I。
+                        current = I[first] + (I[second] - I[first]) / (V[second] - V[first]) * (target - V[first])
+                        resistance = target / current if current != 0 else np.nan
+                    else:
+                        fit_i, fit_v = I[selected], V[selected]
+                        if len(selected) == 2:
+                            # 两点拟合就是割线，保留斜率的符号及电压截距。
+                            di, dv = fit_i[1] - fit_i[0], fit_v[1] - fit_v[0]
+                            if di == 0 or not np.isfinite(di) or not np.isfinite(dv):
+                                continue
+                            resistance = dv / di
+                            intercept = fit_v[0] - resistance * fit_i[0]
+                        else:
+                            # 三点可能不共线，拟合 V = Rsg * I + b，而不是反过来拟合 I(V)。
+                            if np.all(fit_i == fit_i[0]):
+                                continue
+                            resistance, intercept, _, _, _ = linregress(fit_i, fit_v)
+                        # Isg 从拟合线上求得，三点情况下不强制等于实测命中点电流。
+                        # 零斜率且目标恰在线上时，以平均电流表示；否则没有有效的 Isg。
+                        current = ((target - intercept) / resistance if resistance != 0 else
+                                   np.mean(fit_i) if target == intercept else np.nan)
                 if not np.isfinite(resistance) or not np.isfinite(current):
                     continue
-            result[side * 3:side * 3 + 3] = [float(resistance), float(V[first]), float(V[second])]
+            # 只对返回的端点按电压大小排列，取点和计算始终保留原采样顺序。
+            result[side * 3:side * 3 + 3] = [float(resistance), float(min(V[first], V[second])),
+                                          float(max(V[first], V[second]))]
             isg[side] = float(current)
     return tuple(result) + tuple(isg) if return_isg else tuple(result)
