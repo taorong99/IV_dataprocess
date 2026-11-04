@@ -1,6 +1,6 @@
 <!-- 上传文件区域 -->
-<div class="row mb-4">
-  <div class="col-md-8">
+<div id="uploadSettingsRow" class="row mb-4">
+  <div id="uploadControlsColumn" class="col-md-8">
     <div class="upload-controls-row">
       <!-- 拖拽上传区域 -->
       <div class="drag-drop-container">
@@ -75,6 +75,9 @@
       <!-- 隐藏的文件输入，用于点击拖拽区域时触发 -->
       <input type="file" name="datafiles" id="datafiles" multiple class="d-none" accept=".txt,.csv">
     </div>
+  </div>
+  <div class="col-md-4 fit-settings-column">
+    {% include 'components/fit-settings.html' %}
   </div>
 </div>
 

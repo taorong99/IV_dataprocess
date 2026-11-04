@@ -131,6 +131,26 @@ def _build_ic_spread_data(iv):
     }
 
 
+def _build_rsg_line(iv, positive):
+    """仅导出实际绘图端点，差分线保留局部拟合截距。"""
+    result = iv.results.rsg
+    if iv.results.classification.curve_type != "JJu":
+        return {"x_v": [], "y_i": []}
+    resistance = result.rsg_p if positive else result.rsg_m
+    isg = result.isg_p if positive else result.isg_m
+    voltage = np.asarray(iv.V_data)[np.asarray(iv.I_data) > 0 if positive else np.asarray(iv.I_data) < 0]
+    if resistance is None or not np.isfinite(resistance) or resistance == 0 or voltage.size == 0:
+        return {"x_v": [], "y_i": []}
+    intercept = 0.0
+    if result.rsg_method == "differential":
+        if isg is None or not np.isfinite(isg) or result.v_sg is None:
+            return {"x_v": [], "y_i": []}
+        intercept = (result.v_sg if positive else -result.v_sg) - resistance * isg
+    endpoints = np.array([np.min(voltage), np.max(voltage)])
+    return {"x_v": _round_array_to_int(endpoints, V_STORAGE_SCALE),
+            "y_i": _round_array_to_int((endpoints - intercept) / resistance, I_STORAGE_SCALE)}
+
+
 def export_iv_data_to_json(iv, output_folder):
     """将新版结构化分析结果导出为 JSON，供前端 ECharts 渲染使用。"""
     try:
@@ -166,6 +186,8 @@ def export_iv_data_to_json(iv, output_folder):
                     "y_i": _round_array_to_int(i_data, I_STORAGE_SCALE),
                     "fit_pos": _build_fit_line(i_min, i_max, r_pos, vintcp_pos),
                     "fit_neg": _build_fit_line(i_min, i_max, r_neg, vintcp_neg),
+                    "rsg_pos": _build_rsg_line(iv, True),
+                    "rsg_neg": _build_rsg_line(iv, False),
                     "aux": aux_data,
                 }
             },
@@ -193,6 +215,7 @@ def export_iv_data_to_json(iv, output_folder):
 
     except Exception as j_err:
         print(f"JSON 导出错误: {j_err}")
+        raise
 
 
 def _iter_input_files(input_folder):
@@ -201,16 +224,22 @@ def _iter_input_files(input_folder):
         file_path = os.path.join(input_folder, filename)
         if not os.path.isfile(file_path):
             continue
+        if filename.lower().endswith((".png", ".jpg", ".jpeg", ".json")):
+            continue
         yield file_path
 
 
-def iv_fit(input_folder):
+def iv_fit(input_folder, config=None):
     """批量处理 Web 上传目录中的 IV 数据，并生成图片、JSON 和汇总表。"""
     # Web 端上传数据格式为 VI：第一列电压、第二列电流，电流单位 mA，电压单位 V。
-    config = PipelineConfig(data_type="VI", i_unit="mA", v_unit="V")
+    config = config or PipelineConfig(data_type="VI", i_unit="mA", v_unit="V")
     ivs = []
+    outcomes = {}
 
-    for file_path in _iter_input_files(input_folder):
+    # 固定本轮输入列表；循环中产生的图片和 JSON 不参与拟合。
+    for file_path in list(_iter_input_files(input_folder)):
+        filename = os.path.basename(file_path)
+        outcomes[filename] = False
         try:
             iv = IVDataProcess(file_path, config.data_type, config.i_unit, config.v_unit)
             iv.run_pipeline(config)
@@ -222,6 +251,7 @@ def iv_fit(input_folder):
 
             export_iv_data_to_json(iv, input_folder)
             ivs.append(iv)
+            outcomes[filename] = True
 
         except Exception as e:
             print(f"发生错误: {e}")
@@ -230,3 +260,4 @@ def iv_fit(input_folder):
 
     if ivs:
         create_table(ivs, save_table=True)
+    return outcomes

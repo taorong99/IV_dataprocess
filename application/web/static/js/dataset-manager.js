@@ -9,6 +9,8 @@ let datasetSummaryTables = {};
 let currentInputFileCount = 0;
 let currentResultFileCount = 0;
 let isAutoContinuingProcess = false;
+let datasetLoadId = 0;
+let datasetDisplayId = 0;
 
 // DOM元素引用
 let userSel, dsSel, fileList, plotImg, summaryImg, summaryContainer;
@@ -129,9 +131,12 @@ async function initUsers() {
  * 为用户加载数据集
  */
 async function loadDatasetsForUser(username, keepCurrentSelection = false) {
+  const loadId = ++datasetLoadId;
+  if (!keepCurrentSelection) window.fitSettings?.load('', '');
   try {
     clearProcessResult();
     const datasets = await getDatasets(username);
+    if (loadId !== datasetLoadId || getCurrentUser() !== username) return;
     
     const decodedDatasets = datasets.map(ds => decodeDatasetName(ds));
     const reversedDatasets = [...decodedDatasets].reverse();
@@ -147,7 +152,7 @@ async function loadDatasetsForUser(username, keepCurrentSelection = false) {
       dsSel.appendChild(opt);
     });
     
-    dsSel.disabled = false;
+    dsSel.disabled = Boolean(window.fitSettings?.isRunning());
     
     if (reversedDatasets.length > 0) {
       let datasetToSelect;
@@ -172,6 +177,7 @@ async function loadDatasetsForUser(username, keepCurrentSelection = false) {
     } else {
       dsSel.value = '';
       currentSelectedDataset = '';
+      window.fitSettings?.load('', '');
       if (btnDeleteDataset) btnDeleteDataset.style.display = 'none';
       updateFileCounts(0, 0);
       if (fileList) fileList.innerHTML = '<div class="empty-message">该用户暂无数据集，请新建并上传。</div>';
@@ -190,6 +196,7 @@ async function loadDatasetsForUser(username, keepCurrentSelection = false) {
  * 显示数据集内容
  */
 async function displayDataset(username, dataset, options = {}) {
+  const displayId = ++datasetDisplayId;
   try {
     clearProcessResult();
     if (!dataset) return;
@@ -199,8 +206,10 @@ async function displayDataset(username, dataset, options = {}) {
     
     const [historyData, inputFileCount] = await Promise.all([
       getHistory(username),
-      getInputFileCount(username, dataset)
+      getInputFileCount(username, dataset),
+      window.fitSettings?.load(username, dataset)
     ]);
+    if (displayId !== datasetDisplayId || getCurrentUser() !== username || getCurrentDataset() !== dataset) return;
     
     datasetSummaryTables = {};
     for (const dsKey in historyData) {
@@ -298,8 +307,10 @@ async function displayDataset(username, dataset, options = {}) {
       
       const btnDelete = document.createElement('button');
       btnDelete.className = 'btn btn-danger btn-sm';
+      btnDelete.disabled = Boolean(window.fitSettings?.isRunning());
       btnDelete.textContent = '删除';
       btnDelete.onclick = async () => {
+        if (window.fitSettings?.isRunning()) return;
         if (isToolImage) {
           if (!confirm(`确定要删除工具图片 "${displayFileName}" 吗？`)) return;
 
@@ -501,7 +512,8 @@ function updateFileCounts(inputCount, resultCount) {
   
   // 更新处理按钮状态
   if (btnProcess) {
-    btnProcess.disabled = inputCount === 0;
+    btnProcess.disabled = inputCount === 0 || Boolean(window.fitSettings?.isBusy()) ||
+      (typeof isUploading !== 'undefined' && isUploading);
   }
   
   // 更新下载按钮状态
@@ -547,7 +559,7 @@ function saveCurrentSelection(username, dataset) {
  * 执行拟合前检查本地 JS 是否已落后于服务器版本。
  * @returns {Promise<boolean>} 返回 true 表示已触发刷新，调用方应停止当前操作。
  */
-async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = false) {
+async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = false, settings) {
   if (!window.APP_JS_VERSIONS) return false;
 
   try {
@@ -568,7 +580,7 @@ async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = 
 
     saveCurrentSelection(username, dataset);
     if (continueAfterReload && window.storageManager && window.storageManager.savePendingProcess) {
-      window.storageManager.savePendingProcess(username, dataset);
+      window.storageManager.savePendingProcess(username, dataset, settings);
     }
     showProcessResult('检测到页面脚本已更新，正在刷新后继续执行拟合...', true);
     setTimeout(() => {
@@ -603,6 +615,7 @@ async function continuePendingProcessIfNeeded(username, dataset) {
   }
 
   window.storageManager.clearPendingProcess();
+  if (pendingProcess.settings) window.fitSettings?.restorePending(pendingProcess.settings);
   isAutoContinuingProcess = true;
   showProcessResult('页面已更新，正在继续执行拟合...', true);
   try {
@@ -616,12 +629,14 @@ async function continuePendingProcessIfNeeded(username, dataset) {
  * 事件处理函数
  */
 async function handleUserChange() {
+  if (window.fitSettings?.isRunning()) return;
   if (userSel) {
     await loadDatasetsForUser(userSel.value);
   }
 }
 
 async function handleDatasetChange() {
+  if (window.fitSettings?.isRunning()) return;
   const username = userSel ? userSel.value : '';
   const ds = dsSel ? dsSel.value : '';
   if (!ds) return;
@@ -680,6 +695,7 @@ async function handleNewDataset() {
 }
 
 async function handleDeleteDataset() {
+  if (window.fitSettings?.isRunning()) return;
   const username = userSel ? userSel.value : '';
   const dataset = dsSel ? dsSel.value : '';
   
@@ -707,6 +723,7 @@ async function handleDeleteDataset() {
 }
 
 async function handleProcessDataset() {
+  if (window.fitSettings?.isBusy() || (typeof isUploading !== 'undefined' && isUploading)) return;
   const username = userSel ? userSel.value : '';
   const dataset = dsSel ? dsSel.value : '';
   
@@ -720,10 +737,14 @@ async function handleProcessDataset() {
     return;
   }
   
+  let started = false;
   try {
     clearProcessResult();
+    const settings = window.fitSettings.getSettings();
+    window.fitSettings.setRunning(true);
+    started = true;
 
-    const didReload = await reloadIfJsAssetsChanged(username, dataset, !isAutoContinuingProcess);
+    const didReload = await reloadIfJsAssetsChanged(username, dataset, !isAutoContinuingProcess, settings);
     if (didReload) return;
 
     if (btnProcess) {
@@ -736,7 +757,8 @@ async function handleProcessDataset() {
       mode = window.CHART_MODE;
     }
     
-    const result = await processDatasetData(username, dataset, mode);
+    const result = await processDatasetData(username, dataset, mode, settings);
+    window.fitSettings.applyResult(result);
     console.log('API 返回结果:', result);
     
     if (result.success) {
@@ -749,15 +771,17 @@ async function handleProcessDataset() {
       
       // 处理成功后重新加载数据集
       await loadDatasetsForUser(username, true);
-      showProcessResult('拟合处理完成！', true);
+      showProcessResult(successMsg + errorMsg, result.fit_state === 'fitted');
       
     } else {
-      showProcessResult('处理失败：没有找到可处理的文件', false);
+      showProcessResult(result.message || '处理失败：没有找到可处理的文件', false);
     }
   } catch (err) {
+    if (started) window.fitSettings.applyResult({ success: false, message: err.message });
     showProcessResult(`处理失败：${err.message}`, false);
     console.error('处理失败:', err);
   } finally {
+    if (started) window.fitSettings.setRunning(false);
     if (btnProcess) {
       btnProcess.textContent = '执行拟合';
     }

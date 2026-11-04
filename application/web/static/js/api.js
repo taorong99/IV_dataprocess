@@ -18,7 +18,8 @@ async function fetchJSON(url, options = {}) {
     
     const resp = await fetch(finalUrl, options);
     if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status} fetching ${finalUrl}`);
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data.message || `HTTP ${resp.status} fetching ${finalUrl}`);
     }
     return await resp.json();
   } catch (err) {
@@ -91,14 +92,27 @@ async function processDataset(username, dataset) {
   return await processDatasetData(username, dataset, 'png');
 }
 
-async function processDatasetData(username, dataset, renderMode = 'echarts') {
+async function processDatasetData(username, dataset, renderMode = 'echarts', settings) {
   const fd = new FormData();
   fd.append('username', username);
   fd.append('batchname', dataset);
   fd.append('render_mode', renderMode);
+  if (settings !== undefined) fd.append('analysis_config', JSON.stringify(settings));
   return await fetchJSON(`${API_BASE}/process`, { 
     method: 'POST', 
     body: fd 
+  });
+}
+
+async function getFitConfig(username, dataset) {
+  const query = new URLSearchParams({ username, dataset });
+  return await fetchJSON(`${API_BASE}/fit-config?${query}`);
+}
+
+async function saveFitConfig(username, dataset, settings) {
+  return await fetchJSON(`${API_BASE}/fit-config`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, dataset, settings })
   });
 }
 

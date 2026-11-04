@@ -1,0 +1,76 @@
+<aside id="fitSettingsPanel" class="fit-settings-panel" aria-labelledby="fitSettingsTitle">
+  <header class="fit-settings-header">
+    <h5 id="fitSettingsTitle" class="mb-1">分析设置</h5>
+    <div id="fitSettingsContext" class="small text-muted text-break">请先选择数据集</div>
+  </header>
+  <div id="fitSettingsFields" class="fit-settings-fields">
+    <fieldset id="fitSettingsRsg" disabled>
+      <legend class="fs-6 fw-semibold">Rsg 提取</legend>
+      <div class="fit-setting-row">
+        <label for="fitVsg" class="form-label small" title="正负支路分别使用 ±Vsg">Vsg 电压幅值</label>
+        <div class="input-group input-group-sm fit-voltage-input">
+          <input id="fitVsg" type="number" class="form-control" value="2.00" min="0.01" step="0.01" required aria-describedby="fitVsgHelp">
+          <span class="input-group-text">mV</span>
+        </div>
+      </div>
+      <span id="fitVsgHelp" class="visually-hidden">正负支路分别使用 ±Vsg，精度 0.01 mV</span>
+      <div class="fit-setting-row">
+        <label for="fitRsgMethod" class="form-label small">Rsg 计算方式</label>
+        <select id="fitRsgMethod" class="form-select form-select-sm fit-method-select" title="在 Vsg 附近两点间线性插值得到电流 Isg，再计算 Rsg = Vsg / Isg。">
+          <option value="static" title="在 Vsg 附近两点间线性插值得到电流 Isg，再计算 Rsg = Vsg / Isg。">静态电阻（V/I）</option>
+          <option value="differential" title="取 Vsg 附近两点的电压差 ΔV 和电流差 ΔI，计算 Rsg = ΔV / ΔI。">差分电阻（ΔV/ΔI）</option>
+        </select>
+      </div>
+    </fieldset>
+  </div>
+  <footer class="fit-settings-footer d-flex flex-wrap align-items-center gap-2">
+    <button id="btnSaveFitSettings" type="button" class="btn btn-primary btn-sm" disabled>保存设置</button>
+    <button id="btnResetFitSettings" type="button" class="btn btn-outline-secondary btn-sm" disabled>恢复默认</button>
+    <div class="fit-settings-feedback">
+      <span id="fitSettingsStatus" class="small" role="status" aria-live="polite"></span>
+      <span id="fitSettingsError" class="small text-danger" role="alert" hidden></span>
+    </div>
+  </footer>
+</aside>
+
+<style>
+  .fit-settings-column { position: relative; min-height: 0; }
+  /* 桌面绝对定位避免撑高父行；面板按内容增高，最多与左侧等高。 */
+  .fit-settings-panel {
+    position: absolute;
+    top: 0;
+    left: calc(var(--bs-gutter-x, 1.5rem) * .5);
+    right: calc(var(--bs-gutter-x, 1.5rem) * .5);
+    max-height: var(--upload-controls-height, 100%);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    background: white;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .08);
+  }
+  .fit-settings-header, .fit-settings-footer { flex: 0 0 auto; padding: 14px 16px; }
+  .fit-settings-header { border-bottom: 1px solid #e9ecef; }
+  .fit-settings-footer { border-top: 1px solid #e9ecef; }
+  .fit-settings-fields { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 14px 16px; }
+  .fit-setting-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .fit-setting-row:last-child { margin-bottom: 0; }
+  .fit-setting-row .form-label { flex: 0 0 7em; margin: 0; white-space: nowrap; }
+  .fit-voltage-input { flex: 0 0 7.25rem; width: 7.25rem; }
+  .fit-method-select { flex: 0 1 12rem; width: 12rem; min-width: 0; }
+  .fit-settings-footer > .btn { flex-shrink: 0; }
+  .fit-settings-feedback { flex: 1 1 8rem; min-width: 0; }
+  .fit-settings-feedback > span:not([hidden]) { display: block; }
+  #dragDropArea[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
+  @media (max-width: 767.98px) {
+    .fit-settings-column { margin-top: 16px; }
+    .fit-settings-panel {
+      position: relative;
+      top: auto;
+      left: auto;
+      right: auto;
+      max-height: var(--upload-controls-height, 360px);
+    }
+  }
+</style>

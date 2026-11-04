@@ -72,6 +72,7 @@ function setupDragDrop() {
  * 处理拖拽区域点击
  */
 function handleDragAreaClick() {
+  if (window.fitSettings?.isRunning()) return;
   console.log('点击拖拽区域');
   if (fileInput) {
     fileInput.click();
@@ -141,6 +142,7 @@ function updateFileInputFromDraggedFiles() {
  * 处理文件输入变化
  */
 function handleFileInputChange(e) {
+  if (window.fitSettings?.isRunning()) return;
   console.log('文件输入变化:', e.target.files.length, '个文件');
   
   if (e.target.files && e.target.files.length > 0) {
@@ -187,6 +189,7 @@ function autoUploadFiles() {
  * 处理拖放事件
  */
 function handleDrop(e) {
+  if (window.fitSettings?.isRunning()) return;
   console.log('文件拖放事件');
   const dt = e.dataTransfer;
   const files = dt.files;
@@ -218,6 +221,7 @@ function handleDrop(e) {
  * 开始上传文件
  */
 async function startUpload(username, dataset) {
+  if (window.fitSettings?.isRunning() || isUploading) return;
   console.log('开始上传:', username, dataset, '文件数:', draggedFiles.length);
   
   clearProcessResult();
@@ -321,7 +325,9 @@ async function startUpload(username, dataset) {
           if (successCount > 0) {
             showProcessResult(`成功上传 ${successCount} 个文件`, true);
             // 通知datasetManager重新加载数据
-            if (window.datasetManager && window.datasetManager.loadDatasetsForUser) {
+            if (window.datasetManager && window.datasetManager.loadDatasetsForUser &&
+                window.datasetManager.getCurrentUser() === username &&
+                window.datasetManager.getCurrentDataset() === dataset) {
               window.datasetManager.loadDatasetsForUser(username, true);
             }
             draggedFiles = [];
@@ -446,6 +452,7 @@ function showUploadProgress(totalFiles, totalSize) {
   uploadedBytes = 0;
   totalBytes = totalSize;
   isUploading = true;
+  window.fitSettings?.refreshControls();
   
   // 开始更新速度显示
   uploadCheckInterval = setInterval(updateUploadSpeed, 1000);
@@ -520,6 +527,7 @@ function cancelUpload() {
   }
   
   isUploading = false;
+  window.fitSettings?.refreshControls();
   
   // 关闭模态框
   closeModal('uploadProgressModal');
@@ -535,6 +543,7 @@ function cleanupUploadProgress() {
   }
   
   isUploading = false;
+  window.fitSettings?.refreshControls();
   uploadController = null;
   
   // 延迟关闭模态框，让用户看到100%完成

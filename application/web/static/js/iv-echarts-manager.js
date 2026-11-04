@@ -274,6 +274,47 @@ function renderIVChart(container, jsonData) {
         ]
     };
 
+    // 新 JSON 提供实际端点，直接消费坐标以保留差分截距；旧 JSON 无此字段时跳过。
+    for (const [key, label, resistance] of [
+        ['rsg_pos', 'Rsg_p', aux.rsg_pos], ['rsg_neg', 'Rsg_m', aux.rsg_neg]
+    ]) {
+        const line = ivData[key];
+        if (!line?.x_v?.length) continue;
+        const rsgData = createSeriesData(line.x_v, line.y_i, vScale, iScale).sort((a, b) => a[0] - b[0]);
+        if (rsgData.length < 2) continue;
+        const start = rsgData[0];
+        const end = rsgData[rsgData.length - 1];
+        // 标签锚定可见线段的外端：负支路取左端，正支路取右端。
+        let tMin = 0, tMax = 1;
+        for (const [axis, lower, upper] of [[0, xAxisMinLimit, xAxisMaxLimit], [1, yAxisMinLimit, yAxisMaxLimit]]) {
+            const delta = end[axis] - start[axis];
+            if (delta === 0) {
+                if (start[axis] < lower || start[axis] > upper) tMax = -1;
+                continue;
+            }
+            const t1 = (lower - start[axis]) / delta;
+            const t2 = (upper - start[axis]) / delta;
+            tMin = Math.max(tMin, Math.min(t1, t2));
+            tMax = Math.min(tMax, Math.max(t1, t2));
+        }
+        const negative = key === 'rsg_neg';
+        const labelT = negative ? tMin : tMax;
+        const labelCoord = start.map((value, axis) => value + labelT * (end[axis] - value));
+        option.series.push({
+            name: label, type: 'line', showSymbol: false, silent: true,
+            data: rsgData,
+            lineStyle: { color: '#212529', width: 1, type: 'dotted' }, clip: true,
+            markPoint: resistance != null && tMin <= tMax ? {
+                symbolSize: 0, silent: true,
+                data: [{ coord: labelCoord, label: {
+                    show: true, position: negative ? 'left' : 'right',
+                    align: negative ? 'right' : 'left', distance: 6,
+                    formatter: `${label}=${Number(resistance).toFixed(1)} Ω`, fontSize: 10
+                } }]
+            } : null
+        });
+    }
+
     // 提取并转换拟合数据线
     if (ivData.fit_pos && ivData.fit_pos.x_v) {
         let fitPosSeries = createSeriesData(ivData.fit_pos.x_v, ivData.fit_pos.y_i, vScale, iScale);

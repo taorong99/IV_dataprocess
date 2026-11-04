@@ -11,7 +11,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pandas as pd
-from flask import Flask, request, jsonify, render_template, send_file, url_for
+from flask import Flask, request, jsonify, render_template, send_file, url_for, g
 from werkzeug.utils import secure_filename
 import sys
 from pathlib import Path
@@ -21,6 +21,12 @@ import urllib.parse
 # 应用目录锚点：所有 Web 端自有文件夹都基于 app_iv.py 所在目录，
 # 不再依赖启动 python 时的当前工作目录。
 APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+from fit_config import (
+    DEFAULT_SETTINGS, validate_settings, dataset_path, load_config, config_exists, save_config,
+    mark_unfitted, build_pipeline_config, acquire_dataset_lock,
+)
 
 # 导入IV拟合函数
 data_process_dir = APP_DIR / "data_process"
@@ -32,7 +38,7 @@ try:
     IV_FIT_AVAILABLE = True
 except ImportError as e:
     print(f"警告: 无法导入iv_fit模块: {e}")
-    print("将使用原有的process_data函数作为备用")
+    print("IV 拟合将返回模块不可用错误")
     IV_FIT_AVAILABLE = False
 
 from IV_data_process.tools import fit_jc, plot_jc_fit, plot_multi_iv_curves
@@ -103,6 +109,7 @@ WEB_JS_FILES = (
     "js/local-storage-manager.js",
     "js/iv-chart-cache-manager.js",
     "js/iv-echarts-manager.js",
+    "js/fit-settings.js",
     "js/dataset-manager.js",
     "js/upload.js",
     "js/download.js",
@@ -490,6 +497,70 @@ def ensure_default_user():
 ensure_default_user()
 
 
+@app.before_request
+def guard_dataset_mutation():
+    """一次拟合期间拒绝同一数据集的配置、上传和删除请求。"""
+    if request.path not in ("/fit-config", "/process", "/upload", "/delete", "/datasets/delete"):
+        return
+    if request.method not in ("POST", "PUT"):
+        return
+    # 锁的目标必须与路由实际读取的字段来源一致；旧上传/处理路由仍只读取 FormData。
+    payload = request.get_json(silent=True) if request.path == "/fit-config" else request.form
+    if not isinstance(payload, (dict, type(request.form))):
+        return jsonify(success=False, message="请求必须是参数对象"), 400
+    if request.path in ("/fit-config", "/datasets/delete"):
+        username, dataset = payload.get("username"), payload.get("dataset")
+    else:
+        username = payload.get("username", DEFAULT_USER)
+        dataset = payload.get("batchname", "dataset1")
+    if isinstance(username, str):
+        username = username.strip()
+    if isinstance(dataset, str):
+        dataset = dataset.strip()
+    try:
+        folder = dataset_path(INPUTS_FOLDER, username, dataset)
+        dataset_path(RESULTS_FOLDER, username, dataset)
+        lock = acquire_dataset_lock(folder)
+    except (ValueError, OSError) as error:
+        return jsonify(success=False, message=str(error)), 400
+    if lock is None:
+        return jsonify(success=False, message="该数据集正在处理，请完成后重试"), 409
+    g.dataset_mutation_lock = lock
+
+
+@app.teardown_request
+def release_dataset_mutation_lock(error=None):
+    lock = g.pop("dataset_mutation_lock", None)
+    if lock is not None:
+        lock.close()
+
+
+@app.route('/fit-config', methods=['GET', 'PUT'])
+def fit_config_resource():
+    payload = request.args if request.method == "GET" else request.get_json(silent=True)
+    if not isinstance(payload, (dict, type(request.args))):
+        return jsonify(success=False, message="请求必须是 JSON 对象"), 400
+    try:
+        username, dataset = payload.get("username"), payload.get("dataset")
+        folder = dataset_path(INPUTS_FOLDER, username, dataset)
+        result_folder = dataset_path(RESULTS_FOLDER, username, dataset)
+        if not folder.is_dir() and not result_folder.is_dir():
+            return jsonify(success=False, message="数据集不存在"), 404
+        if request.method == "PUT":
+            if set(payload) - {"username", "dataset", "settings"}:
+                raise ValueError("请求包含不支持的字段，拟合状态由服务端管理")
+            config = save_config(folder, payload.get("settings"))
+        else:
+            config = load_config(folder)
+        return jsonify(success=True, **config, defaults=DEFAULT_SETTINGS,
+                       config_exists=config_exists(folder))
+    except (ValueError, TypeError) as error:
+        return jsonify(success=False, message=str(error)), 400
+    except OSError as error:
+        logger.exception("分析设置读写失败")
+        return jsonify(success=False, message=f"分析设置读写失败: {error}"), 500
+
+
 def _dataset_meta_path(username):
     """返回用户级数据集元数据文件路径。"""
     return os.path.join(INPUTS_FOLDER, username, DATASET_META_FILENAME)
@@ -674,6 +745,8 @@ def _resolve_input_filename_for_delete(input_folder, requested_filename):
     旧前端会把 `xxx_fit.png` 反推成 `xxx.txt`。当真实源文件没有后缀或不是
     `.txt` 时，这里按文件名主体兜底匹配，避免只删除结果图而漏删源文件。
     """
+    if not os.path.isdir(input_folder):
+        return requested_filename
     requested_path = os.path.join(input_folder, requested_filename)
     if os.path.isfile(requested_path):
         return requested_filename
@@ -772,104 +845,33 @@ def _cleanup_previous_iv_results(input_files, input_folder, output_folder):
                     logger.warning(f"清理旧IV结果文件失败 {file_path}: {e}")
     return deleted_count
 
-def process_iv_data(input_folder, output_folder):
-    """
-    使用新的iv_fit函数批量处理IV数据
-    参数:
-        input_folder: 输入文件夹路径
-        output_folder: 输出文件夹路径（用于存储移动后的图片）
-    返回:
-        dict: 文件名到生成的图片列表的映射 {filename: [img1, img2, ...]}
-    """
-    try:
-        if not IV_FIT_AVAILABLE:
-            logger.warning("iv_fit模块不可用，使用原有的process_data函数逐个处理")
-            return _fallback_process_one_by_one(input_folder, output_folder)
-        
-        input_files = _input_files_for_iv_fit(input_folder)
-        deleted_count = _cleanup_previous_iv_results(input_files, input_folder, output_folder)
-        if deleted_count:
-            logger.info(f"本轮拟合前已清理 {deleted_count} 个旧IV结果文件")
+def process_iv_data(input_folder, output_folder, config=None):
+    """整批共用配置；只报告本轮真实成功的文件，不回退到旧绘图流程。"""
+    if not IV_FIT_AVAILABLE:
+        raise RuntimeError("IV 拟合模块不可用，无法执行分析设置")
+    input_files = _input_files_for_iv_fit(input_folder)
+    _cleanup_previous_iv_results(input_files, input_folder, output_folder)
+    original_files = set(os.listdir(input_folder))
+    outcomes = iv_fit(input_folder, config)
+    generated = set()
+    for filename in set(os.listdir(input_folder)) - original_files:
+        src = os.path.join(input_folder, filename)
+        if not os.path.isfile(src) or not filename.lower().endswith(GENERATED_RESULT_SUFFIXES):
+            continue
+        dst = os.path.join(output_folder, filename)
+        os.replace(src, dst)
+        generated.add(filename)
 
-        # 记录处理前input_folder中的文件。旧派生文件已清理，后续差集只代表本轮新生成结果。
-        original_files = set(os.listdir(input_folder))
-        logger.info(f"开始批量处理IV数据，文件夹: {input_folder}，文件数量: {len(original_files)}")
-        
-        # 调用新的iv_fit函数（批量处理整个文件夹）
-        iv_fit(input_folder)
-        logger.info("iv_fit函数执行完成")
-        
-        # 获取处理后新生成的文件
-        after_files = set(os.listdir(input_folder))
-        new_files = after_files - original_files
-        logger.info(f"新生成文件数量: {len(new_files)}")
-        
-        # 筛选出图片/JSON文件并移动到output_folder
-        generated_images = []
-        for file in new_files:
-            if file.lower().endswith(('.png', '.jpg', '.jpeg', '.json')):
-                src_path = os.path.join(input_folder, file)
-                dst_path = os.path.join(output_folder, file)
-                
-                # 移动文件到output_folder
-                try:
-                    shutil.move(src_path, dst_path)
-                    generated_images.append(file)
-                    logger.info(f"已移动图片: {file} 从 {src_path} 到 {dst_path}")
-                except Exception as e:
-                    logger.error(f"移动文件失败 {file}: {e}")
-                    # 如果移动失败，尝试复制
-                    try:
-                        shutil.copy2(src_path, dst_path)
-                        generated_images.append(file)
-                        logger.info(f"已复制图片: {file} 到 {dst_path}")
-                    except Exception as e2:
-                        logger.error(f"复制文件失败 {file}: {e2}")
-        
-        # 如果没有生成图片，尝试使用原有的process_data函数逐个处理
-        if not generated_images:
-            logger.warning(f"iv_fit未生成图片，尝试使用process_data逐个处理")
-            return _fallback_process_one_by_one(input_folder, output_folder)
-        
-        # 将生成的图片映射回原始文件
-        # 根据文件名前缀匹配：例如 "3-4_fit.png" 对应原始文件 "3-4.txt" 或 "3-4.csv"
-        results = {}
-        input_files = [f for f in os.listdir(input_folder) 
-                      if f.lower().endswith(('.txt', '.csv'))
-                      and os.path.isfile(os.path.join(input_folder, f))]
-        
-        for input_file in input_files:
-            # 提取基础文件名（不含扩展名）
-            base_name = os.path.splitext(input_file)[0]
-            
-            # 查找所有以base_name开头的图片文件
-            related_images = []
-            for img_file in generated_images:
-                img_base = os.path.splitext(img_file)[0]
-                # 匹配规则：
-                # 1. 完全匹配：base_name.png
-                # 2. 带后缀：base_name_fit.png, base_name_Ic_spread.png, base_name_summary_table.png
-                # 3. 以base_name开头的任何图片
-                if (img_base == base_name or 
-                    img_base.startswith(base_name + '_') or
-                    (img_base.startswith(base_name) and len(img_base) > len(base_name))):
-                    related_images.append(img_file)
-            
-            if related_images:
-                results[input_file] = related_images
-                logger.info(f"文件 {input_file} 匹配到 {len(related_images)} 张图片")
-            else:
-                results[input_file] = []
-                logger.warning(f"文件 {input_file} 未匹配到任何图片")
-        
-        logger.info(f"批量处理完成，共处理 {len(results)} 个文件")
-        return results
-        
-    except Exception as e:
-        error_msg = f"批量处理IV数据失败: {e}"
-        logger.error(error_msg)
-        # 如果批量处理失败，回退到原有的process_data函数逐个处理
-        return _fallback_process_one_by_one(input_folder, output_folder)
+    results = {}
+    for filename in input_files:
+        base = os.path.splitext(filename)[0]
+        expected = (base + "_fit.png", base + "_fit.json", base + "_Ic_spread.png",
+                    base + "_Ic_spread.json", base + "_Ic_spread_JJs.png")
+        if outcomes.get(filename) and base + "_fit.png" in generated and base + "_fit.json" in generated:
+            results[filename] = [name for name in expected if name in generated]
+        else:
+            results[filename] = []
+    return results
 
 @app.route('/')
 def index():
@@ -1082,9 +1084,12 @@ def upload_files():
                 continue
             # safe_name = secure_filename(f.filename) # secure_filename strips Chinese characters
             safe_name = custom_secure_filename(f.filename)
+            if f.filename.replace('\\', '/').rsplit('/', 1)[-1].lower() == '.config':
+                raise ValueError(".config 是系统保留目录名")
             
             # 保存原始文件到inputs文件夹
             input_path = os.path.join(batch_input_folder, safe_name)
+            mark_unfitted(batch_input_folder)
             f.save(input_path)
             
             logger.info(f"文件上传成功: {safe_name} -> {input_path}")
@@ -1436,11 +1441,22 @@ def process_files():
     timestamp = int(time.time())
     
     try:
+        raw_settings = request.form.get("analysis_config")
+        settings = (validate_settings(json.loads(raw_settings)) if raw_settings is not None
+                    else load_config(batch_input_folder)["settings"])
+        config = build_pipeline_config(settings)
+    except (ValueError, TypeError) as error:
+        return jsonify(success=False, message=f"分析设置无效: {error}"), 400
+
+    try:
+        fit_config = save_config(batch_input_folder, settings)
+        input_files = _input_files_for_iv_fit(batch_input_folder)
         # 使用新的批量IV拟合函数处理整个文件夹
-        processing_results = process_iv_data(batch_input_folder, batch_result_folder)
+        processing_results = process_iv_data(batch_input_folder, batch_result_folder, config)
         
         # 处理结果映射：{filename: [img1, img2, ...]}
-        for filename, generated_files in processing_results.items():
+        for filename in input_files:
+            generated_files = processing_results.get(filename, [])
             if generated_files:
                 # 为每个生成的文件构建URL
                 img_urls = []
@@ -1485,6 +1501,8 @@ def process_files():
                 })
                 error_count += 1
                 logger.warning(f"文件处理失败: {filename}, 未生成图片")
+        if processed_count > 0 and error_count == 0:
+            fit_config = save_config(batch_input_folder, settings, "fitted")
     except Exception as e:
         error_msg = f"批量处理失败: {str(e)}"
         logger.error(error_msg)
@@ -1493,7 +1511,9 @@ def process_files():
             "message": error_msg,
             "processed": 0,
             "errors": 1,
-            "results": []
+            "results": [],
+            "fit_state": "unfitted",
+            "settings": settings
         })
     
     logger.info(f"处理完成，成功: {processed_count}, 失败: {error_count}")
@@ -1502,6 +1522,8 @@ def process_files():
         "processed": processed_count,
         "errors": error_count,
         "results": results,
+        "fit_state": fit_config["fit_state"],
+        "settings": fit_config["settings"],
         "timestamp": timestamp
     })
 
@@ -1527,11 +1549,7 @@ def check_inputs():
     
     try:
         # 统计文件夹中的文件数量（排除子文件夹）
-        file_count = 0
-        for item in os.listdir(input_folder):
-            item_path = os.path.join(input_folder, item)
-            if os.path.isfile(item_path):
-                file_count += 1
+        file_count = len(_input_files_for_iv_fit(input_folder))
         
         logger.info(f"文件夹 {input_folder} 中共有 {file_count} 个文件")
         return jsonify({"file_count": file_count})
@@ -1671,6 +1689,9 @@ def delete_file():
         return jsonify({"success": False, "message": "缺少必要参数"})
     
     input_folder = os.path.join(INPUTS_FOLDER, username, batchname)
+    if (filename.lower() == '.config' or '/' in filename or '\\' in filename
+            or filename in ('.', '..')):
+        return jsonify(success=False, message="输入文件名非法"), 400
     filename = _resolve_input_filename_for_delete(input_folder, filename)
 
     # 删除inputs中的原始文件
@@ -1678,6 +1699,8 @@ def delete_file():
     input_deleted = False
     if os.path.exists(input_file_path) and os.path.isfile(input_file_path):
         try:
+            # 删除前落盘；部分删除或中断也不能留下 fitted。
+            mark_unfitted(input_folder)
             os.remove(input_file_path)
             input_deleted = True
             logger.info(f"已删除输入文件: {input_file_path}")
@@ -1697,6 +1720,8 @@ def delete_file():
         base_name + "_fit.png",                # 例如：3-4_fit.png
         base_name + "_Ic_spread.png",          # 例如：3-4_Ic_spread.png
         base_name + "_summary_table.png",      # 总结表
+        base_name + "_fit.json",
+        base_name + "_Ic_spread.json",
     ]
     
     result_folder = os.path.join(RESULTS_FOLDER, username, batchname)
@@ -1718,6 +1743,8 @@ def delete_file():
         result_file_path = os.path.join(result_folder, result_file)
         if os.path.exists(result_file_path) and os.path.isfile(result_file_path):
             try:
+                if not input_deleted and result_deleted_count == 0:
+                    mark_unfitted(input_folder)
                 os.remove(result_file_path)
                 result_deleted_count += 1
                 logger.info(f"已删除结果文件: {result_file_path}")
@@ -1813,7 +1840,7 @@ if __name__ == '__main__':
     if IV_FIT_AVAILABLE:
         logger.info("IV拟合模块已加载")
     else:
-        logger.warning("IV拟合模块未加载，将使用备用处理函数")
+        logger.warning("IV拟合模块未加载，执行拟合将返回明确错误")
     
     # 修改端口号为 5176
     port = 5176
