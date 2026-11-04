@@ -24,7 +24,7 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 from fit_config import (
-    DEFAULT_SETTINGS, validate_settings, dataset_path, load_config, config_exists, save_config,
+    DEFAULT_SETTINGS, dataset_path, load_config, config_exists, save_config,
     mark_unfitted, build_pipeline_config, acquire_dataset_lock,
 )
 
@@ -1441,12 +1441,12 @@ def process_files():
     timestamp = int(time.time())
     
     try:
+        if "analysis_config" in request.form:
+            raise ValueError("请先保存分析设置，拟合仅使用已保存配置")
         previous_config = load_config(batch_input_folder)
-        raw_settings = request.form.get("analysis_config")
-        settings = (validate_settings(json.loads(raw_settings)) if raw_settings is not None
-                    else previous_config["settings"])
+        settings = previous_config["settings"]
         config = build_pipeline_config(settings)
-        settings_pending = previous_config["settings_pending"] or settings != previous_config["settings"]
+        settings_pending = previous_config["settings_pending"]
     except (ValueError, TypeError) as error:
         return jsonify(success=False, message=f"分析设置无效: {error}"), 400
 

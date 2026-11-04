@@ -32,9 +32,12 @@
           </div>
           <!-- 执行拟合按钮 -->
           <div class="col-xl-3 col-md-6 text-md-center">
-            <button id="btnProcess" class="btn btn-process" type="button" title="执行拟合处理" disabled>
-              执行拟合
-            </button>
+            <span id="processButtonTrigger" class="process-button-trigger" data-disabled="true" tabindex="0" role="group" aria-label="执行拟合" aria-describedby="processDisabledHint">
+              <button id="btnProcess" class="btn btn-process" type="button" title="执行拟合处理" disabled>
+                执行拟合
+              </button>
+              <span id="processDisabledHint" class="process-disabled-hint" role="tooltip">请先选择用户和数据集</span>
+            </span>
           </div>
           <!-- 辅助绘图工具按钮 -->
           <div class="col-xl-3 col-md-6 text-md-center">
@@ -316,6 +319,35 @@
   }
   
   /* 执行拟合按钮样式 */
+  .process-button-trigger { position: relative; display: inline-block; vertical-align: middle; }
+  .process-button-trigger[data-disabled="true"] { cursor: not-allowed; }
+  .process-button-trigger[data-disabled="true"] > .btn-process { pointer-events: none; }
+  .process-disabled-hint {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 0;
+    z-index: 1080;
+    width: max-content;
+    max-width: min(280px, 80vw);
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: #212529;
+    color: #fff;
+    font-size: .85rem;
+    font-weight: normal;
+    line-height: 1.5;
+    text-align: left;
+    white-space: normal;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, .15);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .process-button-trigger[data-disabled="true"]:hover .process-disabled-hint,
+  .process-button-trigger[data-disabled="true"]:focus .process-disabled-hint {
+    opacity: 1;
+    visibility: visible;
+  }
   .btn-process {
     padding: 8px 24px;
     font-weight: 500;

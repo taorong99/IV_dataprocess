@@ -92,12 +92,11 @@ async function processDataset(username, dataset) {
   return await processDatasetData(username, dataset, 'png');
 }
 
-async function processDatasetData(username, dataset, renderMode = 'echarts', settings) {
+async function processDatasetData(username, dataset, renderMode = 'echarts') {
   const fd = new FormData();
   fd.append('username', username);
   fd.append('batchname', dataset);
   fd.append('render_mode', renderMode);
-  if (settings !== undefined) fd.append('analysis_config', JSON.stringify(settings));
   return await fetchJSON(`${API_BASE}/process`, { 
     method: 'POST', 
     body: fd 

@@ -95,14 +95,13 @@ function getStoredDataset() {
 /**
  * 记录刷新后需要继续执行拟合的数据集。
  */
-function savePendingProcess(username, dataset, settings) {
+function savePendingProcess(username, dataset) {
   if (!username || !dataset) return false;
 
   try {
     localStorage.setItem(PENDING_PROCESS_STORAGE_KEY, JSON.stringify({
       username,
       dataset,
-      settings,
       savedAt: Date.now()
     }));
     return true;

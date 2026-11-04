@@ -30,11 +30,29 @@ window.fitSettings = (() => {
     // 只有设置本身待生效才提示；文件变化引起的 unfitted 不代表设置有变化。
     const needsRefit = config?.fit_state === 'unfitted' && config?.settings_pending === true;
     status.textContent = running ? '拟合中…' : loading ? '加载设置中…' : saving ? '保存中…' :
-      [dirty ? '设置未保存' : '', needsRefit ? '设置已修改，重新拟合后生效' : ''].filter(Boolean).join('；');
+      dirty ? '设置未保存' : needsRefit ? '设置已修改，重新拟合后生效' : '';
     status.className = `small ${dirty || needsRefit ? 'text-danger' : 'text-muted'}`;
     const process = byId('btnProcess');
-    if (process) process.disabled = disabled || (typeof isUploading !== 'undefined' && isUploading) ||
-      !window.datasetManager?.getFileCounts().inputCount;
+    if (process) {
+      const uploading = typeof isUploading !== 'undefined' && isUploading;
+      const reason = !context ? '请先选择用户和数据集' :
+        loading ? '正在加载分析设置，请稍候' :
+        saving ? '正在保存分析设置，请稍候' :
+        running ? '正在拟合，请等待本轮完成' :
+        !config ? '分析设置加载失败，请重新选择数据集' :
+        dirty ? '请先保存分析设置，再执行拟合' :
+        uploading ? '正在上传文件，请等待上传完成' :
+        !window.datasetManager?.getFileCounts().inputCount ? '请先上传数据文件，再执行拟合' : '';
+      process.disabled = Boolean(reason);
+      process.title = reason || '使用已保存的分析设置执行拟合';
+      const trigger = byId('processButtonTrigger');
+      if (trigger) {
+        trigger.setAttribute('data-disabled', String(process.disabled));
+        trigger.tabIndex = process.disabled ? 0 : -1;
+      }
+      const hint = byId('processDisabledHint');
+      if (hint) hint.textContent = reason;
+    }
   }
 
   function fill(settings) {
@@ -143,11 +161,11 @@ window.fitSettings = (() => {
   }
 
   function setRunning(value) {
-    const settings = value ? getSettings() : null;
+    if (value && (dirty || loading || saving || !config)) {
+      throw new Error(dirty ? '请先保存分析设置，再执行拟合' : '请等待分析设置加载或保存完成');
+    }
     running = value;
     if (value) {
-      config.settings_pending = config.settings_pending === true ||
-        settings.v_sg !== config.settings.v_sg || settings.rsg_method !== config.settings.rsg_method;
       config.fit_state = 'unfitted';
       config.config_exists = true;
       showError();
@@ -176,14 +194,8 @@ window.fitSettings = (() => {
     render();
   }
 
-  function restorePending(settings) {
-    if (!config) return;
-    fill(settings);
-    dirty = true;
-    render();
-  }
-
-  return { init, load, getSettings, setRunning, applyResult, restorePending, refreshControls: render,
+  return { init, load, getSettings, setRunning, applyResult, refreshControls: render,
+    hasUnsavedChanges: () => dirty,
     isRunning: () => running, isBusy: () => loading || saving || running };
 })();
 

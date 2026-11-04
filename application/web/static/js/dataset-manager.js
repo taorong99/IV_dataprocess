@@ -511,9 +511,10 @@ function updateFileCounts(inputCount, resultCount) {
   if (processedFileCountSpan) processedFileCountSpan.textContent = resultCount;
   
   // 更新处理按钮状态
-  if (btnProcess) {
-    btnProcess.disabled = inputCount === 0 || Boolean(window.fitSettings?.isBusy()) ||
-      (typeof isUploading !== 'undefined' && isUploading);
+  if (window.fitSettings?.refreshControls) {
+    window.fitSettings.refreshControls();
+  } else if (btnProcess) {
+    btnProcess.disabled = inputCount === 0 || (typeof isUploading !== 'undefined' && isUploading);
   }
   
   // 更新下载按钮状态
@@ -559,7 +560,7 @@ function saveCurrentSelection(username, dataset) {
  * 执行拟合前检查本地 JS 是否已落后于服务器版本。
  * @returns {Promise<boolean>} 返回 true 表示已触发刷新，调用方应停止当前操作。
  */
-async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = false, settings) {
+async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = false) {
   if (!window.APP_JS_VERSIONS) return false;
 
   try {
@@ -580,7 +581,7 @@ async function reloadIfJsAssetsChanged(username, dataset, continueAfterReload = 
 
     saveCurrentSelection(username, dataset);
     if (continueAfterReload && window.storageManager && window.storageManager.savePendingProcess) {
-      window.storageManager.savePendingProcess(username, dataset, settings);
+      window.storageManager.savePendingProcess(username, dataset);
     }
     showProcessResult('检测到页面脚本已更新，正在刷新后继续执行拟合...', true);
     setTimeout(() => {
@@ -615,7 +616,10 @@ async function continuePendingProcessIfNeeded(username, dataset) {
   }
 
   window.storageManager.clearPendingProcess();
-  if (pendingProcess.settings) window.fitSettings?.restorePending(pendingProcess.settings);
+  if (pendingProcess.settings) {
+    showProcessResult('旧版续拟合任务包含临时设置，请先保存分析设置后重新执行拟合', false);
+    return;
+  }
   isAutoContinuingProcess = true;
   showProcessResult('页面已更新，正在继续执行拟合...', true);
   try {
@@ -724,6 +728,10 @@ async function handleDeleteDataset() {
 
 async function handleProcessDataset() {
   if (window.fitSettings?.isBusy() || (typeof isUploading !== 'undefined' && isUploading)) return;
+  if (window.fitSettings?.hasUnsavedChanges()) {
+    showProcessResult('请先保存分析设置，再执行拟合', false);
+    return;
+  }
   const username = userSel ? userSel.value : '';
   const dataset = dsSel ? dsSel.value : '';
   
@@ -740,11 +748,10 @@ async function handleProcessDataset() {
   let started = false;
   try {
     clearProcessResult();
-    const settings = window.fitSettings.getSettings();
     window.fitSettings.setRunning(true);
     started = true;
 
-    const didReload = await reloadIfJsAssetsChanged(username, dataset, !isAutoContinuingProcess, settings);
+    const didReload = await reloadIfJsAssetsChanged(username, dataset, !isAutoContinuingProcess);
     if (didReload) return;
 
     if (btnProcess) {
@@ -757,7 +764,7 @@ async function handleProcessDataset() {
       mode = window.CHART_MODE;
     }
     
-    const result = await processDatasetData(username, dataset, mode, settings);
+    const result = await processDatasetData(username, dataset, mode);
     window.fitSettings.applyResult(result);
     console.log('API 返回结果:', result);
     
